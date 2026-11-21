@@ -101,7 +101,7 @@ def _open_child(parent: int, part: str, *, directory: bool) -> int:
     handle = wintypes.HANDLE()
     status = _nt.NtCreateFile(
         ctypes.byref(handle),
-        _DIRECTORY_ACCESS if directory else _GENERIC_READ,
+        _DIRECTORY_ACCESS if directory else _FILE_GENERIC_READ,
         ctypes.byref(attributes),
         ctypes.byref(_IoStatusBlock()),
         None,
@@ -136,7 +136,7 @@ _NON_DIRECTORY_FILE = 0x40
 _OPEN_REPARSE_POINT = 0x00200000
 _BACKUP_SEMANTICS = 0x02000000
 _DIRECTORY_ACCESS = 0x001000A0  # SYNCHRONIZE | FILE_READ_ATTRIBUTES | FILE_TRAVERSE
-_GENERIC_READ = 0x80000000
+_FILE_GENERIC_READ = 0x00120089  # Expanded access mask, including SYNCHRONIZE
 _SHARE_ALL = 7  # FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE
 _OPEN_EXISTING = 3
 _FILE_OPEN = 1
