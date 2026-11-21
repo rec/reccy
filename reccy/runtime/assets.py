@@ -14,6 +14,7 @@ import os
 import re
 import shutil
 import stat
+import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
@@ -1172,6 +1173,10 @@ def _open_file_beneath(root: Path, relative_path: str) -> BinaryIO:
     directory_fds: list[int] = []
     file_fd: int | None = None
     try:
+        if sys.platform == 'win32':
+            from ._windows_asset import open_file_beneath
+
+            return open_file_beneath(root, parts)
         directory_fds.append(os.open(root, os.O_RDONLY | os.O_DIRECTORY))
         for part in parts[:-1]:
             directory_fds.append(

@@ -129,17 +129,30 @@ def test_file_asset_direct_read_and_mutable_snapshot(tmp_path: Path) -> None:
             pass
 
 
-def test_file_asset_rejects_symlink_escape(tmp_path: Path) -> None:
+@pytest.mark.parametrize('directory_link', [False, True])
+def test_file_asset_rejects_symlink_escape(
+    tmp_path: Path, directory_link: bool
+) -> None:
     root = tmp_path / 'root'
     root.mkdir()
     (tmp_path / 'outside.bin').write_bytes(b'outside')
-    (root / 'take.bin').symlink_to(tmp_path / 'outside.bin')
+    try:
+        if directory_link:
+            (root / 'alias').symlink_to(tmp_path, target_is_directory=True)
+            path = 'alias/outside.bin'
+        else:
+            (root / 'take.bin').symlink_to(tmp_path / 'outside.bin')
+            path = 'take.bin'
+    except OSError as error:
+        if getattr(error, 'winerror', None) != 1314:
+            raise
+        pytest.skip('Creating a symlink requires Windows symlink privileges')
     store = assets.AssetStore(tmp_path / 'cache', credential_scope='public')
     with pytest.raises(assets.AssetCacheError):
         with file_assets.open_file_asset(
             store,
             root,
-            'take.bin',
+            path,
             _identity(b'outside'),
             source_key=assets.source_fingerprint({'kind': 'test'}, {}, None, {}),
             source_kind=assets.SourceKind.local_file,
@@ -152,12 +165,13 @@ def test_file_asset_rejects_symlink_escape(tmp_path: Path) -> None:
 def test_file_snapshot_can_measure_identity_when_capture_did_not_hash(
     tmp_path: Path,
 ) -> None:
-    contents = b'captured without a checksum'
-    (tmp_path / 'take.bin').write_bytes(contents)
+    contents = b'captured without a checksum\r\n\x1a'
+    (tmp_path / 'échantillons').mkdir()
+    (tmp_path / 'échantillons' / 'take.bin').write_bytes(contents)
     store = assets.AssetStore(tmp_path / 'cache', credential_scope='test')
     entry = store.import_file(
         tmp_path,
-        'take.bin',
+        'échantillons/take.bin',
         maximum_bytes=1000,
         source_key=assets.source_fingerprint({'path': 'take.bin'}, {}, None, {}),
         source_kind=assets.SourceKind.local_file,
