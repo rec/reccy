@@ -36,13 +36,15 @@ class ServiceController:
         self.status_error_attribute = status_error_attribute
         self.status_error_label = status_error_label
 
-    def install(self, metadata: models.DaemonMetadata) -> None:
+    def install(self, metadata: models.DaemonMetadata, *, manual: bool = False) -> None:
         if getattr(sys, 'frozen', False):
             raise ValueError(
                 'Service installation does not support frozen applications'
             )
         if metadata.platform != self.platform:
             raise ValueError('Service metadata platform does not match controller')
+        if manual and self.platform != models.Platform.linux:
+            raise ValueError('Manual service installation requires Linux')
         if metadata.control_endpoint != str(self.paths.control_endpoint):
             raise ValueError('Service metadata control endpoint does not match service')
         expected_event = (
@@ -57,6 +59,10 @@ class ServiceController:
         log_existed = self.paths.log.exists()
         attempted: list[str] = []
         completed: list[str] = []
+        if manual and original[self.paths.service] is not None:
+            self._run(
+                ['systemctl', '--user', 'disable', '--now', self.service.systemd_unit]
+            )
         try:
             self._write_metadata(metadata)
             self._ensure_log()
@@ -86,11 +92,15 @@ class ServiceController:
                 completed.append('start')
             else:
                 self._write_definition(
-                    renderers.linux_systemd_unit(metadata, self.paths, self.service)
+                    renderers.linux_systemd_unit(
+                        metadata, self.paths, self.service, manual=manual
+                    )
                 )
                 attempted.append('reload')
                 self._run(['systemctl', '--user', 'daemon-reload'])
                 completed.append('reload')
+                if manual:
+                    return
                 attempted.append('enable')
                 self._run(['systemctl', '--user', 'enable', self.service.systemd_unit])
                 completed.append('enable')

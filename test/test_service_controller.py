@@ -73,6 +73,56 @@ def test_linux_controller_installs_user_service(tmp_path: Path) -> None:
     ]
 
 
+@pytest.mark.parametrize('previously_installed', [False, True])
+def test_manual_install_leaves_service_off(
+    tmp_path: Path, previously_installed: bool
+) -> None:
+    runner = FakeRunner()
+    controller = ServiceController(lyte_service(), Platform.linux, tmp_path, runner)
+    metadata = service_metadata(Platform.linux, 'lyte', ['run'], controller.paths)
+    if previously_installed:
+        controller.install(metadata)
+        runner.commands.clear()
+
+    controller.install(metadata, manual=True)
+
+    assert runner.commands == [
+        *(
+            [['systemctl', '--user', 'disable', '--now', 'lyte.service']]
+            if previously_installed
+            else []
+        ),
+        ['systemctl', '--user', 'daemon-reload'],
+    ]
+    unit = controller.paths.service.read_text()
+    assert 'Restart=no\n' in unit
+    assert '[Install]' not in unit
+    controller.start()
+    assert runner.commands[-1] == ['systemctl', '--user', 'start', 'lyte.service']
+
+
+def test_manual_install_reload_failure_leaves_previous_service_off(
+    tmp_path: Path,
+) -> None:
+    runner = FakeRunner()
+    controller = ServiceController(lyte_service(), Platform.linux, tmp_path, runner)
+    metadata = service_metadata(Platform.linux, 'lyte', ['run'], controller.paths)
+    controller.install(metadata)
+    previous_unit = controller.paths.service.read_bytes()
+    runner.commands.clear()
+    runner.responses = [(0, ''), (1, ''), (0, '')]
+
+    with pytest.raises(subprocess.CalledProcessError):
+        controller.install(metadata, manual=True)
+
+    assert controller.paths.service.read_bytes() == previous_unit
+    assert runner.commands == [
+        ['systemctl', '--user', 'disable', '--now', 'lyte.service'],
+        ['systemctl', '--user', 'daemon-reload'],
+        ['systemctl', '--user', 'daemon-reload'],
+    ]
+
+
 def test_frozen_install_rejected_before_writing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -115,8 +115,10 @@ class Reccy(BaseModel, frozen=True):
             self.platform, self.daemon_module or self.name, daemon_argv, self.paths
         )
 
-    def install_service(self, daemon_argv: list[str]) -> None:
-        self.service_controller().install(self.service_metadata(daemon_argv))
+    def install_service(self, daemon_argv: list[str], *, manual: bool = False) -> None:
+        self.service_controller().install(
+            self.service_metadata(daemon_argv), manual=manual
+        )
 
     def uninstall_service(self) -> None:
         self.service_controller().uninstall()

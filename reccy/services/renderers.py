@@ -48,6 +48,8 @@ def linux_systemd_unit(
     value: models.DaemonMetadata,
     paths: models.ServicePaths,
     service: models.ServiceSpec,
+    *,
+    manual: bool = False,
 ) -> models.ServiceDefinition:
     command = ' '.join(
         _systemd_argument(a) for a in _service_runner_arguments(value, paths, service)
@@ -61,13 +63,10 @@ def linux_systemd_unit(
             '[Service]',
             f'ExecStart={command}',
             f'Environment={service.daemon_env_var}=1',
-            'Restart=always',
-            'RestartSec=5',
+            *(['Restart=no'] if manual else ['Restart=always', 'RestartSec=5']),
             'WorkingDirectory=' + str(paths.home).replace('%', '%%'),
             '',
-            '[Install]',
-            'WantedBy=default.target',
-            '',
+            *([] if manual else ['[Install]', 'WantedBy=default.target', '']),
         ]
     )
     return models.ServiceDefinition(path=paths.service, content=content)
