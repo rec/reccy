@@ -1,4 +1,4 @@
-# reccy
+# 🟥 `reccy`: Shared local app utilities for recs, showco, tuney, and lyte 🟥
 
 Shared Python utilities for local command-line apps that need daemon control,
 Tyro-based configuration, subprocess launching, and reusable Pydantic validators.
