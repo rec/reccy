@@ -43,6 +43,7 @@ class Event(BaseModel):
 
 class Subscribe(BaseModel):
     type: Literal['subscribe'] = 'subscribe'
+    events: list[str] | None = None
 
 
 MESSAGE = TypeAdapter(ipc.Hello | ipc.Error | Request | Event | Subscribe)
@@ -172,10 +173,12 @@ class EventClient:
         on_event: Callable[[Event], None],
         *,
         role: str = 'client',
+        events: list[str] | None = None,
     ) -> None:
         self.endpoint = endpoint
         self.on_event = on_event
         self.role = role
+        self.subscription = Subscribe(events=events)
         self.connection: ipc.Connection | None = None
         self.lines: Iterator[str] | None = None
         self.closed = True
@@ -204,7 +207,9 @@ class EventClient:
         timer.start()
         try:
             _hello(self.connection, self.role, self.lines)
-            if not self.connection.write(ipc.message_json(Subscribe())):
+            if not self.connection.write(
+                ipc.message_json(self.subscription, exclude_none=True)
+            ):
                 raise BrokenPipeError('Could not subscribe to RPC events')
             timer.cancel()
             timer.join()
@@ -298,7 +303,9 @@ class Server:
         self.role = role
         self.request_timeout = request_timeout
         self.event_connections: list[ipc.Connection] = []
-        self.event_queues: dict[ipc.Connection, queue.Queue[str | None]] = {}
+        self.event_queues: dict[
+            ipc.Connection, tuple[queue.Queue[str | None], frozenset[str] | None]
+        ] = {}
         self.connections: list[ipc.Connection] = []
         self.threads: set[threading.Thread] = set()
         self.accept_threads: list[threading.Thread] = []
@@ -347,7 +354,7 @@ class Server:
             queues, self.event_queues = self.event_queues, {}
         for cancellation in cancellations:
             cancellation.set()
-        for pending in queues.values():
+        for pending, _ in queues.values():
             _stop_event_queue(pending)
         self.control_backend.close()
         self.event_backend.close()
@@ -378,7 +385,9 @@ class Server:
         message = ipc.message_json(Event(name=name, data=data))
         with self.publish_lock:
             with self.lock:
-                for connection, pending in list(self.event_queues.items()):
+                for connection, (pending, events) in list(self.event_queues.items()):
+                    if events is not None and name not in events:
+                        continue
                     try:
                         pending.put_nowait(message)
                     except queue.Full:
@@ -541,6 +550,9 @@ class Server:
                     return
                 if isinstance(message, Subscribe):
                     timer.cancel()
+                    events = (
+                        None if message.events is None else frozenset(message.events)
+                    )
                     with self.lock:
                         if not self.running:
                             return
@@ -548,7 +560,7 @@ class Server:
                         pending: queue.Queue[str | None] = queue.Queue(
                             maxsize=MAX_PENDING_EVENTS
                         )
-                        self.event_queues[connection] = pending
+                        self.event_queues[connection] = (pending, events)
                         writer = threading.Thread(
                             target=self._write_events,
                             args=(connection, pending),
@@ -595,8 +607,8 @@ class Server:
         with self.lock:
             if connection in self.event_connections:
                 self.event_connections.remove(connection)
-            if (pending := self.event_queues.pop(connection, None)) is not None:
-                _stop_event_queue(pending)
+            if (subscription := self.event_queues.pop(connection, None)) is not None:
+                _stop_event_queue(subscription[0])
             if connection in self.connections:
                 self.connections.remove(connection)
         connection.close()

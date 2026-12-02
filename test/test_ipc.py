@@ -689,6 +689,26 @@ def test_rpc_server_handles_requests_and_publishes_events(
         server.close()
 
 
+def test_rpc_subscriber_receives_only_selected_events(unix_socket_path: Path) -> None:
+    received: list[rpc.Event] = []
+    events = unix_socket_path.with_name('events.sock')
+    server = rpc.Server(
+        unix_socket_path, events, lambda request, cancelled: 'ok', role='test'
+    )
+    server.start()
+    subscriber = rpc.EventClient(events, received.append, events=['listening_state'])
+    try:
+        subscriber.start()
+        assert _eventually(lambda: len(server.event_connections) == 1)
+        server.publish('rows')
+        server.publish('listening_state', listening=True)
+        assert _eventually(lambda: bool(received))
+        assert received == [rpc.Event(name='listening_state', data={'listening': True})]
+    finally:
+        subscriber.close()
+        server.close()
+
+
 def test_rpc_server_rejects_invalid_control_messages() -> None:
     server = rpc.Server(
         Path('/tmp/reccy-rpc-control.sock'),
