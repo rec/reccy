@@ -26,12 +26,12 @@ reccy = "reccy.cli:main"
 
 [dependency-groups]
 dev = [
-    "pytest",
+    "pytest>=9.2.0",
     "pytest-regressions>=2.11.0",
     "pytest-xdist",
     "pyupgrade>=3.21.2",
-    "ruff",
-    "ty>=0.0.14",
+    "ruff>=0.17.6",
+    "ty>=1.0.0",
 ]
 
 [tool.uv]
