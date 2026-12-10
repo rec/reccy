@@ -4,7 +4,7 @@ from typing import Annotated
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
-from .configuration.validators import identifier
+from .configuration.validators import identifier, non_empty_string
 
 
 class Entity(BaseModel):
@@ -19,6 +19,7 @@ class Entity(BaseModel):
 
 
 class Musician(Entity):
+    name: Annotated[str, AfterValidator(non_empty_string)]
     display_name: str = ''
     who: str = ''
     instruments: list[str] = Field(default_factory=list)

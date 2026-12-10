@@ -17,6 +17,7 @@ def test_entities_share_metadata() -> None:
     assert project.templates == {'index': '<h1>X18</h1>'}
 
 
-def test_entities_require_identifiers() -> None:
+def test_projects_require_identifiers_and_musicians_keep_their_names() -> None:
     with pytest.raises(ValidationError, match='lowercase'):
-        Musician(name='Mike')
+        Project(name='Mike')
+    assert Musician(name='Mike O’Neil').name == 'Mike O’Neil'
