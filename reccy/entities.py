@@ -19,7 +19,9 @@ class Entity(BaseModel):
 
 
 class Musician(Entity):
-    pass
+    display_name: str = ''
+    who: str = ''
+    instruments: list[str] = Field(default_factory=list)
 
 
 class Project(Entity):
