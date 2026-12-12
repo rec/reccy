@@ -94,8 +94,11 @@ private-cache lifetime and corrected age from response and request headers.
 It grants no heuristic or stale reuse. `reccy.runtime.http_current`
 uses it for current-URL imports. `open_current_https_asset()` returns the
 verified content identity and a leased byte stream. It stores only selected
-response metadata under an opaque request key, and conservatively keys all
-request headers so differing `Vary` variants cannot collide. Fresh bodies are
+response metadata under an opaque request key. Use `Cache-Control: only-if-cached`
+for a fresh offline hit on a request originally made without Cache-Control.
+Responses varying on Cache-Control are ineligible for this lookup. Keep other
+headers, including credentials, identical. The decoded byte limit applies to
+cache hits too. Fresh bodies are
 reused; stale bodies use ETag or Last-Modified validation when available, or
 fetch an unconditional replacement. A 304 with no stored body causes an
 unconditional fetch. `no-store` and `Vary: *` bodies are transient. One

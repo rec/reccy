@@ -2,18 +2,16 @@
 
 from __future__ import annotations
 
-import gzip
 import hashlib
-import json
 from collections.abc import Callable, Generator, Mapping
 from contextlib import ExitStack, contextmanager
 from datetime import UTC, datetime
 from email.message import Message
 from io import BytesIO
-from math import isfinite
 from pathlib import Path
-from typing import BinaryIO, cast
+from typing import BinaryIO
 
+from . import http_assets
 from .assets import (
     AssetCacheError,
     AssetCacheMiss,
@@ -27,7 +25,6 @@ from .assets import (
 )
 from .claims import ResourceClaim
 from .files import write_record
-from .http_assets import _authorize, _BoundedReader, _content_length, _open_response
 from .http_freshness import (
     HTTPRecord,
     _directives,
@@ -51,31 +48,27 @@ def open_current_https_asset(
 ) -> Generator[tuple[ObjectIdentity, BinaryIO]]:
     """Open the current response, validating stale records without stale fallback.
 
-    The request key includes every supplied header, which is conservative for
-    ``Vary``: changed irrelevant headers may miss, but different variants
-    cannot collide. URL and request header values are HMACed, not stored.
+    Offline lookup omits Cache-Control from the key and rejects responses
+    varying on that header. URL and request headers are HMACed, not stored.
     """
-    if any(
-        type(v) is not int or v <= 0
-        for v in (maximum_encoded_bytes, maximum_decoded_bytes)
-    ):
-        raise ValueError('download byte limits must be positive integers')
-    if type(timeout) not in {int, float} or not isfinite(timeout) or timeout <= 0:
-        raise ValueError('download timeout must be positive')
-    _authorize(url, allow_url)
-    request_headers = {'User-Agent': 'reccy-asset/1', 'Accept-Encoding': 'gzip'}
-    if headers is not None:
-        request_headers.update(headers)
+    request_headers = http_assets._request_headers(
+        headers, maximum_encoded_bytes, maximum_decoded_bytes, timeout
+    )
+    http_assets._authorize(url, allow_url)
     if any(
         key.casefold() in {'if-none-match', 'if-modified-since', 'range'}
         for key in request_headers
     ):
         raise ValueError('conditional and range headers are managed by the cache')
-    secret = json.dumps(
-        [url, sorted((k.casefold(), v) for k, v in request_headers.items())],
-        ensure_ascii=False,
-        separators=(',', ':'),
-    ).encode('utf-8')
+    only_if_cached = 'only-if-cached' in _directives(
+        _normalize_headers(request_headers).get('cache-control', '')
+    )
+    key_headers = request_headers
+    if only_if_cached:
+        key_headers = {
+            k: v for k, v in request_headers.items() if k.casefold() != 'cache-control'
+        }
+    secret = http_assets._request_secret(url, key_headers)
     source_key = source_fingerprint(
         {'kind': 'current-download'},
         {},
@@ -85,9 +78,6 @@ def open_current_https_asset(
         fingerprint_key=fingerprint_key,
     )
     record_path = store.root / 'state' / 'http' / f'{source_key[3:]}.json'
-    only_if_cached = 'only-if-cached' in _directives(
-        _normalize_headers(request_headers).get('cache-control', '')
-    )
     claim = store.root / 'state' / 'http-claims' / f'{source_key[3:]}.lock'
     with ExitStack() as stack:
         with ResourceClaim(claim, timeout=6 * timeout + 5):
@@ -105,6 +95,10 @@ def open_current_https_asset(
                     media_kind,
                     only_if_cached,
                 )
+                if identity.length > maximum_decoded_bytes:
+                    raise AssetCacheError(
+                        f'Asset exceeds maximum_bytes={maximum_decoded_bytes}'
+                    )
                 if isinstance(result, bytes):
                     file = stack.enter_context(BytesIO(result))
                     break
@@ -150,7 +144,7 @@ def _resolve_current(
             record.response_time,
             datetime.now(UTC),
         )
-        if policy.fresh:
+        if policy.fresh and not (only_if_cached and 'cache-control' in policy.vary):
             return store.entry(record.entry_id).object, record.entry_id
     else:
         record = None
@@ -164,7 +158,7 @@ def _resolve_current(
                 outgoing['If-None-Match'] = validator
             elif validator := record.headers.get('last-modified'):
                 outgoing['If-Modified-Since'] = validator
-        with _open_response(url, allow_url, outgoing, timeout) as (
+        with http_assets._open_response(url, allow_url, outgoing, timeout) as (
             response,
             status,
             response_headers,
@@ -213,18 +207,8 @@ def _resolve_current(
                 continue
             if status != 200:
                 raise AssetCacheError(f'HTTPS acquisition returned status {status}')
-            encoding = response_headers.get('Content-Encoding', 'identity').casefold()
-            if encoding not in {'identity', 'gzip'}:
-                raise AssetCacheError('Unsupported HTTP content encoding')
-            encoded = _BoundedReader(
-                response,
-                maximum_encoded_bytes,
-                expected_length=_content_length(response_headers),
-            )
-            decoded = (
-                gzip.GzipFile(fileobj=cast(BinaryIO, encoded))
-                if encoding == 'gzip'
-                else encoded
+            decoded = http_assets._decoded_body(
+                response, response_headers, maximum_encoded_bytes
             )
             policy = response_freshness(
                 response_headers,
@@ -235,7 +219,7 @@ def _resolve_current(
             )
             if not policy.storable or '*' in policy.vary:
                 _remove_record(store, record_path)
-                body = _read_transient(decoded, maximum_decoded_bytes)
+                body = http_assets._read_transient(decoded, maximum_decoded_bytes)
                 identity = ObjectIdentity(
                     sha256=hashlib.sha256(body).hexdigest(), length=len(body)
                 )
@@ -310,14 +294,3 @@ def _write_record(store: AssetStore, path: Path, record: HTTPRecord) -> None:
 def _remove_record(store: AssetStore, path: Path) -> None:
     with ResourceClaim(store.root / 'state' / 'metadata.lock', timeout=5):
         path.unlink(missing_ok=True)
-
-
-def _read_transient(
-    source: gzip.GzipFile | _BoundedReader, maximum_bytes: int
-) -> bytes:
-    contents = bytearray()
-    while block := source.read(min(65536, maximum_bytes - len(contents) + 1)):
-        contents.extend(block)
-        if len(contents) > maximum_bytes:
-            raise AssetCacheError(f'Asset exceeds maximum_bytes={maximum_bytes}')
-    return bytes(contents)

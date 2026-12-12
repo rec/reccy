@@ -43,6 +43,7 @@ def _open(
     store: assets.AssetStore,
     *,
     headers: dict[str, str] | None = None,
+    limit: int = 100,
 ) -> object:
     return http_current.open_current_https_asset(
         store,
@@ -50,7 +51,7 @@ def _open(
         allow_url=lambda url: url.startswith('https://example.test/'),
         fingerprint_key=b'k' * 32,
         maximum_encoded_bytes=100,
-        maximum_decoded_bytes=100,
+        maximum_decoded_bytes=limit,
         timeout=1,
         headers=headers,
     )
@@ -344,3 +345,70 @@ def test_only_if_cached_never_opens_the_network(
         with _open(store, headers={'Cache-Control': 'only-if-cached'}):
             pass
     assert opener.requests == []
+
+
+@pytest.mark.parametrize('vary', ['Accept', 'Cache-Control'])
+def test_offline_lookup_preserves_variants(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, vary: str
+) -> None:
+    opener = Opener([Response(b'data', {'Cache-Control': 'max-age=300', 'Vary': vary})])
+    monkeypatch.setattr(http_assets, 'build_opener', lambda handler: opener)
+    store = assets.AssetStore(tmp_path, credential_scope='private')
+    with _open(store, headers={'Authorization': 'a'}):
+        pass
+    headers = {'Authorization': 'b', 'Cache-Control': 'only-if-cached'}
+    with pytest.raises(assets.AssetCacheMiss):
+        with _open(store, headers=headers):
+            pass
+    headers['Authorization'] = 'a'
+    if vary == 'Cache-Control':
+        with pytest.raises(assets.AssetCacheMiss):
+            with _open(store, headers=headers):
+                pass
+    else:
+        with _open(store, headers=headers) as (_, stream):
+            assert stream.read() == b'data'
+    assert len(opener.requests) == 1
+
+
+@pytest.mark.parametrize('fresh', [True, False])
+def test_cached_body_respects_smaller_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fresh: bool
+) -> None:
+    headers = {
+        'Cache-Control': 'max-age=300' if fresh else 'max-age=0',
+        'ETag': '"one"',
+    }
+    opener = Opener([Response(b'data', headers), _not_modified(headers)])
+    monkeypatch.setattr(http_assets, 'build_opener', lambda handler: opener)
+    store = assets.AssetStore(tmp_path, credential_scope='private')
+    with _open(store):
+        pass
+    with pytest.raises(assets.AssetCacheError, match='maximum_bytes=2'):
+        with _open(store, limit=2):
+            pass
+    assert len(opener.requests) == (1 if fresh else 2)
+
+
+def test_collection_prunes_only_metadata_for_deleted_versions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    opener = Opener(
+        [Response(b'old', {}), Response(b'new', {'Cache-Control': 'max-age=300'})]
+    )
+    monkeypatch.setattr(http_assets, 'build_opener', lambda handler: opener)
+    store = assets.AssetStore(tmp_path, credential_scope='private')
+    with _open(store):
+        pass
+    with _open(store):
+        pass
+    state = store.root / 'state'
+    record = next((state / 'http').glob('*.json'))
+    pin = store.add_pin(json.loads(record.read_bytes())['entry_id'])
+    assert len(store.collect([])) == 1
+    assert record.is_file()
+    assert len(list((state / 'access').glob('*.json'))) == 1
+    store.remove_pin(pin)
+    assert len(store.collect([])) == 1
+    assert not record.exists()
+    assert not list((state / 'access').glob('*.json'))

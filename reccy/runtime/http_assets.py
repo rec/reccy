@@ -54,13 +54,9 @@ def open_https_asset(
     A no-store or Vary:* response is verified in bounded memory for this use but
     never published. The host supplies credentials and authorizes every URL.
     """
-    if any(
-        type(v) is not int or v <= 0
-        for v in (maximum_encoded_bytes, maximum_decoded_bytes)
-    ):
-        raise ValueError('download byte limits must be positive integers')
-    if type(timeout) not in {int, float} or not isfinite(timeout) or timeout <= 0:
-        raise ValueError('download timeout must be positive')
+    request_headers = _request_headers(
+        headers, maximum_encoded_bytes, maximum_decoded_bytes, timeout
+    )
     _authorize(url, allow_url)
     with ExitStack() as stack:
         try:
@@ -70,17 +66,7 @@ def open_https_asset(
         else:
             yield file
             return
-    request_headers = {'User-Agent': 'reccy-asset/1', 'Accept-Encoding': 'gzip'}
-    if headers is not None:
-        request_headers.update(headers)
-    secret = json.dumps(
-        [
-            url,
-            sorted((key.casefold(), value) for key, value in request_headers.items()),
-        ],
-        ensure_ascii=False,
-        separators=(',', ':'),
-    ).encode('utf-8')
+    secret = _request_secret(url, request_headers)
     source_key = source_fingerprint(
         {'kind': 'download'},
         {},
@@ -98,19 +84,7 @@ def open_https_asset(
     ):
         if status != 200:
             raise AssetCacheError(f'HTTPS acquisition returned status {status}')
-        encoding = response_headers.get('Content-Encoding', 'identity').casefold()
-        if encoding not in {'identity', 'gzip'}:
-            raise AssetCacheError('Unsupported HTTP content encoding')
-        encoded = _BoundedReader(
-            response,
-            maximum_encoded_bytes,
-            expected_length=_content_length(response_headers),
-        )
-        decoded = (
-            gzip.GzipFile(fileobj=cast(BinaryIO, encoded))
-            if encoding == 'gzip'
-            else encoded
-        )
+        decoded = _decoded_body(response, response_headers, maximum_encoded_bytes)
         freshness = response_freshness(
             response_headers,
             request_headers,
@@ -134,6 +108,48 @@ def open_https_asset(
         )
     with store.open_entry(entry.id) as file:
         yield file
+
+
+def _request_headers(
+    headers: Mapping[str, str] | None,
+    maximum_encoded_bytes: int,
+    maximum_decoded_bytes: int,
+    timeout: float,
+) -> dict[str, str]:
+    if any(
+        type(v) is not int or v <= 0
+        for v in (maximum_encoded_bytes, maximum_decoded_bytes)
+    ):
+        raise ValueError('download byte limits must be positive integers')
+    if type(timeout) not in {int, float} or not isfinite(timeout) or timeout <= 0:
+        raise ValueError('download timeout must be positive')
+    return {'User-Agent': 'reccy-asset/1', 'Accept-Encoding': 'gzip', **(headers or {})}
+
+
+def _request_secret(url: str, headers: Mapping[str, str]) -> bytes:
+    return json.dumps(
+        [url, sorted((k.casefold(), v) for k, v in headers.items())],
+        ensure_ascii=False,
+        separators=(',', ':'),
+    ).encode()
+
+
+def _decoded_body(
+    response: BinaryIO, response_headers: Message, maximum_encoded_bytes: int
+) -> gzip.GzipFile | _BoundedReader:
+    encoding = response_headers.get('Content-Encoding', 'identity').casefold()
+    if encoding not in {'identity', 'gzip'}:
+        raise AssetCacheError('Unsupported HTTP content encoding')
+    encoded = _BoundedReader(
+        response,
+        maximum_encoded_bytes,
+        expected_length=_content_length(response_headers),
+    )
+    return (
+        gzip.GzipFile(fileobj=cast(BinaryIO, encoded))
+        if encoding == 'gzip'
+        else encoded
+    )
 
 
 @contextmanager
@@ -226,7 +242,7 @@ def _authorize(url: str, allow_url: Callable[[str], bool]) -> None:
 def _read_transient(
     source: gzip.GzipFile | _BoundedReader,
     maximum_bytes: int,
-    expected: ObjectIdentity,
+    expected: ObjectIdentity | None = None,
 ) -> bytes:
     digest = hashlib.sha256()
     contents = bytearray()
@@ -235,7 +251,9 @@ def _read_transient(
         if len(contents) > maximum_bytes:
             raise AssetCacheError(f'Asset exceeds maximum_bytes={maximum_bytes}')
         digest.update(block)
-    if len(contents) != expected.length or digest.hexdigest() != expected.sha256:
+    if expected and (
+        len(contents) != expected.length or digest.hexdigest() != expected.sha256
+    ):
         raise AssetIdentityMismatch('HTTPS body differs from expected content identity')
     return bytes(contents)
 

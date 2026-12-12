@@ -677,7 +677,16 @@ class AssetStore:
                 )
                 if not eligible:
                     continue
+                state = self.root / 'state'
+                if entry.source_kind is SourceKind.download:
+                    record = state / 'http' / f'{entry.source_key[3:]}.json'
+                    if (
+                        record.exists()
+                        and self._read_model(record, HTTPRecord).entry_id == entry.id
+                    ):
+                        record.unlink()
                 self._entry_path(entry.id).unlink()
+                (state / 'access' / f'{entry.id}.json').unlink(missing_ok=True)
                 key = (entry.object.sha256, entry.object.length)
                 object_counts[key] -= 1
                 if object_counts[key] == 0:
