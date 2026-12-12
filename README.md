@@ -26,9 +26,8 @@ the grouped module paths.
 Application-specific recording, show control, audio, MIDI, lighting, web UI, and
 IPC payloads stay in the consuming projects.
 
-See [shared infrastructure features](doc/shared-features.md) for atomic output,
-validated configuration edits, event connection completion, local resource claims
-and retry scheduling, including migration notes for consumer projects.
+See the [user guides](doc/index.md) for settings, application status,
+file storage, testing and publishing.
 
 ## Documentation
 

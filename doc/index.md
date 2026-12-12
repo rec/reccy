@@ -1,10 +1,20 @@
 # reccy
 
-Shared Python utilities for local command-line applications: configuration,
-application lifecycle, IPC, service management, and runtime helpers.
+Use reccy to build local Python command-line apps that save settings,
+report status and share files between runs. Install it with `uv add reccy`.
 
-The API Reference is generated from the source code. The guides describe
-[shared features](shared-features.md), [porting consumers](porting.md),
-[testing CLI help](testing-cli-help.md),
-[testing sample configurations](sample-config-test.md),
-[publishing documentation](documentation.md), and [releasing](releasing.md).
+If you only need the testing fixtures or the documentation and release
+commands, use `uv add --dev reccy`.
+
+## Build an application
+
+- [Save settings and generate a sample configuration](settings.md)
+- [Start an app and publish its status](application.md)
+- [Keep and retrieve a copy of a file](asset-store.md)
+
+## Test and publish
+
+- [Test a sample configuration](sample-config-test.md)
+- [Test command-line help](testing-cli-help.md)
+- [Publish guides and API documentation](documentation.md)
+- [Release a version on GitHub and PyPI](releasing.md)
