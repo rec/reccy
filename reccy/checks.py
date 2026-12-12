@@ -39,7 +39,7 @@ class Report(BaseModel, frozen=True, extra='forbid'):
         required = set(self.required)
         return [
             r for r in self.results if r.outcome != Outcome.passed and r.key in required
-        ]
+        ] + self._missing_results()
 
     @property
     def warnings(self) -> list[Result]:
@@ -65,9 +65,13 @@ class Report(BaseModel, frozen=True, extra='forbid'):
             raise ValueError('Duplicate result key')
         if len(set(self.required)) != len(self.required):
             raise ValueError('Duplicate required key')
-        self.results.extend(
+        self.results.extend(self._missing_results())
+        return self
+
+    def _missing_results(self) -> list[Result]:
+        keys = {r.key for r in self.results}
+        return [
             Result(key=k, outcome=Outcome.unknown, detail='No result supplied')
             for k in self.required
             if k not in keys
-        )
-        return self
+        ]

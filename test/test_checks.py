@@ -58,3 +58,12 @@ def test_duplicate_observations_cannot_mask_a_failure() -> None:
 def test_reject_invalid_expectations_without_results(required: list[str]) -> None:
     with pytest.raises(ValidationError):
         Report(results=[], required=required)
+
+
+def test_removing_required_evidence_cannot_turn_a_failure_into_success() -> None:
+    report = Report(results=[], required=['audio'])
+    failures = report.failures
+    report.results.clear()
+    restored = Report.model_validate_json(report.model_dump_json())
+    assert not report.ok and not restored.ok
+    assert report.failures == restored.failures == failures
