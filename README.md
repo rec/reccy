@@ -7,6 +7,7 @@ The initial consumers are expected to be `recs`, `showco`, `tuney`, and `lyte`.
 
 ## Included modules
 
+- `reccy.checks` groups observations into failures and warnings for an operation.
 - `reccy.protocol`: IPC transports, RPC clients and servers, and JSONL stream
   compression.
 - `reccy.services`: per-user service definitions, rendering, paths, lifecycle
@@ -28,6 +29,27 @@ IPC payloads stay in the consuming projects.
 
 See the [user guides](doc/index.md) for settings, application status,
 file storage, testing and publishing.
+
+## Checks
+
+Use the same observation for operations with different requirements.
+
+```python
+from reccy.checks import Outcome, Report, Result
+
+key = 'streamo.forwarding.unmuted'
+mute = Result(key=key, outcome=Outcome.failed, detail='Recs input is muted')
+inspection = Report(results=[mute], required=[])
+recovery = Report(results=[mute], required=[key])
+
+assert inspection.ok and inspection.warnings == [mute]
+assert not recovery.ok and recovery.failures == [mute]
+```
+
+Choose required keys before collecting results. Only `passed` satisfies a
+required check. Use `failed` for contrary evidence, `unknown` for inconclusive
+evidence and `skipped` for a check deliberately left undone. A missing required
+key produces an `unknown` result. Omit irrelevant checks from both lists.
 
 ## Documentation
 
