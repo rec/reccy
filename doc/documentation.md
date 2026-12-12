@@ -27,12 +27,14 @@ uv run reccy docs --force
 `-f` is the short form of `--force`.
 
 Setup is automatic. A missing `doc/index.md` is created from the project metadata,
-and `/.cache/reccy-docs/` is added to `.gitignore` if the rule is absent. Existing
+and `/.cache/reccy-docs/` is added to `.gitignore` if needed. Existing
 landing pages are preserved. If GitHub Pages is missing, publication configures it
 to serve the root of `gh-pages` after the first successful documentation push.
 Existing Pages settings that use a different branch, directory, or workflow cause
 an error and are left untouched. Commit new landing page or ignore-file changes
-before releasing.
+before releasing. Pages uses the push URL of `origin` even if gh has a
+different default repository. Only one build or publication can run per
+checkout. If a clean source tree changes during generation, rerun the build.
 
 Generated HTML is committed only on `gh-pages`, keeping it out of source commits.
 Publishing never switches the current branch and does not force-push.
@@ -45,7 +47,8 @@ To build and check locally without publishing, run:
 uv run reccy docs --build-only
 ```
 
-This always rebuilds, prints the generated index path, and does not call `git` or
+This always rebuilds and prints the generated index path. In a checkout it
+uses local `git check-ignore` to respect existing ignore rules. It never calls
 `gh`. It creates missing local documentation files without requiring a remote or
 a configured GitHub Pages site. `--force` has no effect with `--build-only`.
 

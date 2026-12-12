@@ -6,6 +6,8 @@ from unittest.mock import Mock
 import pytest
 
 from reccy.documentation import Documentation
+from reccy.errors import ReccyError
+from reccy.runtime.claims import ResourceClaimConflict
 
 
 @pytest.mark.parametrize(
@@ -39,7 +41,7 @@ def test_publication_skips_only_matching_clean_commits(
     }
 
     def output(command: list[str], **kwargs: object) -> str:
-        return 'rec/example' if command[0] == 'gh' else outputs[command[1]]
+        return outputs[command[1]]
 
     url = 'https://rec.github.io/example/'
     result = subprocess.CompletedProcess(
@@ -58,11 +60,12 @@ def test_publication_skips_only_matching_clean_commits(
     build = Mock(return_value=tmp_path / 'site' / 'index.html')
     monkeypatch.setattr(subprocess, 'check_output', output)
     monkeypatch.setattr(subprocess, 'run', run)
-    monkeypatch.setattr(Documentation, 'build', build)
+    monkeypatch.setattr(Documentation, '_build', build)
 
     assert Documentation(root=tmp_path).publish(force=force) == url
 
     assert build.called is rebuild
+    assert run.call_args_list[0].args[0] == ['gh', 'api', 'repos/rec/example/pages']
     assert not any('--method' in c.args[0] for c in run.call_args_list)
     pushes = [c.args[0] for c in run.call_args_list if c.args[0][0] == 'uv']
     assert bool(pushes) is rebuild
@@ -99,11 +102,11 @@ def test_publication_enables_missing_pages_only_after_a_successful_push(
         build.side_effect = subprocess.CalledProcessError(1, ['uv'])
 
     def output(command: list[str], **kwargs: object) -> str:
-        return 'rec/example' if command[0] == 'gh' else ''
+        return 'git@github.com:rec/example.git' if command[1] == 'remote' else ''
 
     monkeypatch.setattr(subprocess, 'check_output', output)
     monkeypatch.setattr(subprocess, 'run', run)
-    monkeypatch.setattr(Documentation, 'build', build)
+    monkeypatch.setattr(Documentation, '_build', build)
 
     if build_fails:
         with pytest.raises(subprocess.CalledProcessError):
@@ -117,6 +120,72 @@ def test_publication_enables_missing_pages_only_after_a_successful_push(
         assert commands[2][3] == 'POST'
     build.assert_called_once_with(site_url=url)
     assert (tmp_path / 'doc' / 'index.md').is_file()
+
+
+@pytest.mark.parametrize('dirty_before', [False, True])
+def test_release_never_pushes_a_modified_tree(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, dirty_before: bool
+) -> None:
+    (tmp_path / 'pyproject.toml').write_text('[project]\nname="example"\n')
+    missing = subprocess.CompletedProcess([], 1, stdout='', stderr='(HTTP 404)')
+    run = Mock(return_value=missing)
+    monkeypatch.setattr(subprocess, 'run', run)
+    outputs = ['git@github.com:fork/example.git', '']
+    if not dirty_before:
+        outputs.extend(['', 'clean'])
+    outputs.append(' M changed')
+    monkeypatch.setattr(subprocess, 'check_output', Mock(side_effect=outputs))
+    build = Mock(return_value=tmp_path / 'index.html')
+    monkeypatch.setattr(Documentation, '_build', build)
+    with pytest.raises(ReccyError, match='Commit documentation|Source changed'):
+        Documentation(root=tmp_path).publish(require_clean=True)
+    assert build.called != dirty_before
+    assert run.call_count == 1
+    assert run.call_args.args[0][-1] == 'repos/fork/example/pages'
+
+
+def test_build_respects_parent_ignore_rule(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    subprocess.run(['git', 'init', '--quiet'], cwd=tmp_path, check=True)
+    (tmp_path / 'pyproject.toml').write_text('[project]\nname="example"\n')
+    ignore = tmp_path / '.gitignore'
+    ignore.write_text('.cache\n')
+    monkeypatch.setattr(Documentation, '_build', Mock(return_value=tmp_path))
+    Documentation(root=tmp_path).build()
+    assert ignore.read_text() == '.cache\n'
+
+
+def test_publishing_holds_build_claim_until_push_finishes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    docs = Documentation(root=tmp_path)
+    (tmp_path / 'pyproject.toml').write_text('[project]\nname="example"\n')
+    index = tmp_path / '.cache/reccy-docs/site/index.html'
+    index.parent.mkdir(parents=True)
+    index.write_text('<article>Guide</article>')
+    site = json.dumps(
+        {
+            'build_type': 'legacy',
+            'source': {'branch': 'gh-pages', 'path': '/'},
+            'html_url': 'https://rec.github.io/example/',
+        }
+    )
+    outputs = ['git@github.com:rec/example.git', '', ' M dirty']
+    monkeypatch.setattr(subprocess, 'check_output', Mock(side_effect=outputs))
+    pushes = []
+
+    def run(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        if '--push' in command:
+            with pytest.raises(ResourceClaimConflict):
+                docs.build()
+            pushes.append(command)
+        return subprocess.CompletedProcess(command, 0, stdout=site, stderr='')
+
+    monkeypatch.setattr(subprocess, 'run', run)
+    docs.publish()
+    assert len(pushes) == 1
+    assert docs.build() == index
 
 
 @pytest.mark.parametrize('existing_landing', [False, True])
@@ -226,7 +295,7 @@ def test_build_checks_generated_pages_before_returning(
             == index
         )
     else:
-        with pytest.raises(ValueError, match='Blank documentation page'):
+        with pytest.raises(ReccyError, match='Blank documentation page'):
             Documentation(root=tmp_path).build()
 
 
@@ -245,5 +314,5 @@ def test_build_checks_the_configured_url_style(
     (root / 'guide' / 'index.html').write_text('<article><p>Guide.</p></article>')
     monkeypatch.setattr(subprocess, 'run', Mock())
 
-    with pytest.raises(ValueError, match='Directory documentation link'):
+    with pytest.raises(ReccyError, match='Directory documentation link'):
         Documentation(root=tmp_path).build()

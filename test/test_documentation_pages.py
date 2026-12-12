@@ -5,6 +5,14 @@ import pytest
 from reccy.documentation_pages import check_pages
 
 
+def test_sidebar_alone_cannot_replace_the_article(tmp_path: Path) -> None:
+    index = tmp_path / 'index.html'
+    index.write_text('<nav><a href="child.html">Child</a></nav>')
+    (tmp_path / 'child.html').write_text('<article>Child guide</article>')
+    with pytest.raises(ValueError, match='Blank documentation page'):
+        check_pages(index)
+
+
 @pytest.mark.parametrize('use_directory_urls', [False, True])
 def test_checks_reachable_pages_without_fetching_external_urls(
     tmp_path: Path, use_directory_urls: bool

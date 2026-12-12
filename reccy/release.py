@@ -34,7 +34,7 @@ def release(command: ReleaseCommand) -> int:
     if branch != 'main':
         sys.exit(f'release must run from main, not {branch}')
 
-    Documentation().publish()
+    Documentation().publish(require_clean=True)
 
     pyproject = read_pyproject()
     project = project_table(pyproject)

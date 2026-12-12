@@ -1,6 +1,7 @@
 """Consistent Markdown guides and Python API references for sibling projects."""
 
 import json
+import re
 import subprocess
 import tomllib
 from pathlib import Path
@@ -10,6 +11,7 @@ from pydantic import BaseModel
 
 from .documentation_pages import check_pages
 from .errors import ReccyError
+from .runtime.claims import ResourceClaim
 
 SITE_DIRECTORY = '.cache/reccy-docs/site'
 
@@ -83,8 +85,12 @@ class Documentation(BaseModel, frozen=True):
         Warnings, broken page links, and empty pages fail the build.
         Missing landing pages and the generated-site ignore rule are initialized.
         """
+        with ResourceClaim((self.root / SITE_DIRECTORY).parent / 'build.lock'):
+            self._initialize()
+            return self._build(site_url)
+
+    def _build(self, site_url: str) -> Path:
         root = self.root.resolve()
-        self._initialize()
         with NamedTemporaryFile(
             mode='w',
             encoding='utf-8',
@@ -104,7 +110,7 @@ class Documentation(BaseModel, frozen=True):
                     'run',
                     '--with',
                     'mkdocstrings-python>=2.0.9',
-                    'zensical>=0.0.70',
+                    'zensical>=0.0.70,<0.1',
                     'build',
                     '--strict',
                     '--config-file',
@@ -114,12 +120,15 @@ class Documentation(BaseModel, frozen=True):
                 check=True,
             )
         index = root / SITE_DIRECTORY / 'index.html'
-        check_pages(
-            index, site_url, use_directory_urls=bool(settings['use_directory_urls'])
-        )
+        try:
+            check_pages(
+                index, site_url, use_directory_urls=bool(settings['use_directory_urls'])
+            )
+        except ValueError as error:
+            raise ReccyError(str(error)) from error
         return index
 
-    def publish(self, force: bool = False) -> str:
+    def publish(self, force: bool = False, *, require_clean: bool = False) -> str:
         """Build and push to origin's gh-pages branch, then return the site URL.
 
         A missing Pages site is configured after the first successful push.
@@ -127,17 +136,23 @@ class Documentation(BaseModel, frozen=True):
         A clean source commit already published is skipped unless force=True.
         """
         root = self.root.resolve()
-        repository = subprocess.check_output(
-            [
-                'gh',
-                'api',
-                'repos/{owner}/{repo}',
-                '--jq',
-                '.full_name',
-            ],
+        with ResourceClaim((root / SITE_DIRECTORY).parent / 'build.lock'):
+            return self._publish(root, force, require_clean)
+
+    def _publish(self, root: Path, force: bool, require_clean: bool) -> str:
+        origin = subprocess.check_output(
+            ['git', 'remote', 'get-url', '--push', 'origin'],
             cwd=root,
             text=True,
         ).strip()
+        match = re.fullmatch(
+            r'(?:git@github\.com:|(?:ssh://git@|https://)github\.com/)'
+            r'([\w.-]+/[\w.-]+?)(?:\.git)?/?',
+            origin,
+        )
+        if not match:
+            raise ReccyError('Documentation requires a GitHub origin')
+        repository = match[1]
         endpoint = f'repos/{repository}/pages'
         result = subprocess.run(
             ['gh', 'api', endpoint], cwd=root, capture_output=True, text=True
@@ -153,7 +168,7 @@ class Documentation(BaseModel, frozen=True):
         self._initialize()
 
         branch = subprocess.check_output(
-            ['git', 'ls-remote', '--heads', 'origin', 'refs/heads/gh-pages'],
+            ['git', 'ls-remote', '--heads', origin, 'refs/heads/gh-pages'],
             cwd=root,
             text=True,
         )
@@ -162,22 +177,15 @@ class Documentation(BaseModel, frozen=True):
                 [
                     'git',
                     'fetch',
-                    'origin',
+                    origin,
                     'refs/heads/gh-pages:refs/remotes/origin/gh-pages',
                 ],
                 cwd=root,
                 check=True,
             )
-        dirty = subprocess.check_output(
-            ['git', 'status', '--porcelain'], cwd=root, text=True
-        ).strip()
-        source = (
-            None
-            if dirty
-            else subprocess.check_output(
-                ['git', 'rev-parse', 'HEAD'], cwd=root, text=True
-            ).strip()
-        )
+        source = self._clean_source()
+        if require_clean and not source:
+            raise ReccyError('Commit documentation setup changes before releasing')
         if branch and source and not missing and not force:
             published = subprocess.check_output(
                 [
@@ -194,7 +202,9 @@ class Documentation(BaseModel, frozen=True):
                 print(f'Documentation already published: {url}')
                 return url
 
-        index = self.build(site_url=url)
+        index = self._build(site_url=url)
+        if source and source != self._clean_source():
+            raise ReccyError('Source changed during documentation build')
         message = 'Publish documentation'
         if source:
             message += f'\n\nSource-Commit: {source}'
@@ -246,6 +256,15 @@ class Documentation(BaseModel, frozen=True):
         print(f'Documentation pushed: {url}')
         return url
 
+    def _clean_source(self) -> str | None:
+        if subprocess.check_output(
+            ['git', 'status', '--porcelain'], cwd=self.root, text=True
+        ).strip():
+            return None
+        return subprocess.check_output(
+            ['git', 'rev-parse', 'HEAD'], cwd=self.root, text=True
+        ).strip()
+
     def _initialize(self) -> None:
         root = self.root.resolve()
         landing = root / 'doc' / 'index.md'
@@ -259,6 +278,21 @@ class Documentation(BaseModel, frozen=True):
                 encoding='utf-8',
             )
         ignore = root / '.gitignore'
+        if (root / '.git').exists():
+            check = subprocess.run(
+                [
+                    'git',
+                    'check-ignore',
+                    '--quiet',
+                    '--no-index',
+                    SITE_DIRECTORY + '/index.html',
+                ],
+                cwd=root,
+            )
+            if check.returncode == 0:
+                return
+            if check.returncode != 1:
+                check.check_returncode()
         text = ignore.read_text(encoding='utf-8') if ignore.exists() else ''
         if '/.cache/reccy-docs/' not in text.splitlines():
             separator = '\n' if text and not text.endswith('\n') else ''

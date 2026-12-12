@@ -66,7 +66,7 @@ def test_release_preserves_python_and_maturin_publication_order(
 
     assert release.release(ReleaseCommand(part='minor', publish=publish)) == 0
 
-    assert actions.mock_calls[0] == call.docs()
+    assert actions.mock_calls[0] == call.docs(require_clean=True)
     actions.run.assert_any_call('uv', 'run', 'pytest')
     actions.lint.assert_any_call('uv', 'run', 'ty', 'check', 'example')
     if dynamic:
@@ -121,7 +121,8 @@ def test_documentation_failure_stops_before_release_work(
     def git_output(*args: str) -> str:
         return next(states)
 
-    def publish(self: Documentation, init: bool = False) -> str:
+    def publish(self: Documentation, *, require_clean: bool) -> str:
+        assert require_clean
         raise ReccyError('documentation failed')
 
     def read_pyproject() -> dict[str, object]:

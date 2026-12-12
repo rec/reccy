@@ -60,8 +60,9 @@ def check_pages(
                 raise ValueError(f'Broken documentation link in {page}: {link}')
             targets.append(target)
         children = page.parent if page.name == 'index.html' else page.with_suffix('')
-        if not parsed.content and not any(
-            t != page and t.is_relative_to(children) for t in targets
+        if not parsed.content and not (
+            parsed.article_heading
+            and any(t != page and t.is_relative_to(children) for t in targets)
         ):
             raise ValueError(f'Blank documentation page: {page.relative_to(root)}')
         pending.extend(targets)
@@ -76,6 +77,7 @@ class DocumentationPage(HTMLParser):
         self.links: list[str] = []
         self.content: list[str] = []
         self._article = False
+        self.article_heading = False
         self._heading = False
         self._hidden: str | None = None
 
@@ -98,5 +100,8 @@ class DocumentationPage(HTMLParser):
             self._heading = False
 
     def handle_data(self, data: str) -> None:
-        if self._article and not self._heading and not self._hidden and data.strip():
-            self.content.append(data.strip())
+        if self._article and not self._hidden and data.strip():
+            if self._heading:
+                self.article_heading = True
+            else:
+                self.content.append(data.strip())

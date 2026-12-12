@@ -267,5 +267,7 @@ the manager's `running` value is a separate observation.
 without fsync. The default remains `sync=True` for durable user settings.
 `reccy.runtime.publication.LatestPublisher` moves optional publication off the
 owner's work loop, keeping one pending snapshot. `close(timeout)` returns false
-if its daemon writer is still blocked. Failures are logged and available through
-`error`. Use it for replaceable health/UI state, never durable events.
+if its daemon writer is still blocked. A writer raising `OSError`, `ReccyError`
+or `ValueError` stops publication and leaves the logged exception in `error`.
+Other exceptions stop the worker and reach `threading.excepthook`. Use the
+publisher for replaceable health or UI state, never durable events.
