@@ -4,10 +4,13 @@
         <loc>https://rec.github.io/reccy/</loc>
       </url>
       <url>
-        <loc>https://rec.github.io/reccy/documentation/</loc>
+        <loc>https://rec.github.io/reccy/application/</loc>
       </url>
       <url>
-        <loc>https://rec.github.io/reccy/porting/</loc>
+        <loc>https://rec.github.io/reccy/asset-store/</loc>
+      </url>
+      <url>
+        <loc>https://rec.github.io/reccy/documentation/</loc>
       </url>
       <url>
         <loc>https://rec.github.io/reccy/reference/reccy/</loc>
@@ -17,6 +20,9 @@
       </url>
       <url>
         <loc>https://rec.github.io/reccy/reference/reccy/configuration/</loc>
+      </url>
+      <url>
+        <loc>https://rec.github.io/reccy/reference/reccy/configuration/sample_config/</loc>
       </url>
       <url>
         <loc>https://rec.github.io/reccy/reference/reccy/configuration/settings/</loc>
@@ -38,6 +44,9 @@
       </url>
       <url>
         <loc>https://rec.github.io/reccy/reference/reccy/documentation/</loc>
+      </url>
+      <url>
+        <loc>https://rec.github.io/reccy/reference/reccy/documentation_pages/</loc>
       </url>
       <url>
         <loc>https://rec.github.io/reccy/reference/reccy/entities/</loc>
@@ -74,6 +83,9 @@
       </url>
       <url>
         <loc>https://rec.github.io/reccy/reference/reccy/runtime/</loc>
+      </url>
+      <url>
+        <loc>https://rec.github.io/reccy/reference/reccy/runtime/_windows_asset/</loc>
       </url>
       <url>
         <loc>https://rec.github.io/reccy/reference/reccy/runtime/asset_sets/</loc>
@@ -148,7 +160,10 @@
         <loc>https://rec.github.io/reccy/releasing/</loc>
       </url>
       <url>
-        <loc>https://rec.github.io/reccy/shared-features/</loc>
+        <loc>https://rec.github.io/reccy/sample-config-test/</loc>
+      </url>
+      <url>
+        <loc>https://rec.github.io/reccy/settings/</loc>
       </url>
       <url>
         <loc>https://rec.github.io/reccy/testing-cli-help/</loc>
