@@ -58,6 +58,8 @@ def open_https_asset(
         headers, maximum_encoded_bytes, maximum_decoded_bytes, timeout
     )
     _authorize(url, allow_url)
+    if expected.length > maximum_decoded_bytes:
+        raise AssetCacheError(f'Asset exceeds maximum_bytes={maximum_decoded_bytes}')
     with ExitStack() as stack:
         try:
             file = stack.enter_context(store.open_expected(expected))

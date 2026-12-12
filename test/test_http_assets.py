@@ -58,6 +58,18 @@ def test_https_asset_decodes_and_retains_verified_bytes(
         assert file.read() == contents
     assert opener.calls == 1
     assert len(list((store.root / 'entries').glob('*.json'))) == 1
+    with pytest.raises(assets.AssetCacheError, match='maximum_bytes=1$'):
+        with http_assets.open_https_asset(
+            store,
+            allowed[0],
+            _identity(contents),
+            allow_url=lambda url: url in allowed,
+            fingerprint_key=b'k' * 32,
+            maximum_encoded_bytes=len(encoded),
+            maximum_decoded_bytes=1,
+            timeout=1,
+        ):
+            pytest.fail('oversized cached object returned')
     with http_assets.open_https_asset(
         store,
         allowed[0],
