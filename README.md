@@ -254,9 +254,8 @@ the manager's `running` value is a separate observation.
 - `linux_xdg_autostart()` only renders a desktop entry. Its caller owns writing
   and removing that file. `ServiceController` manages systemd on Linux, not XDG
   autostart entries.
-- `AudioMidiDeviceSpec` stores candidate names; consumers own matching and
-  ambiguity handling. `device_key()` prefers a supplied persistent ID but falls
-  back to a display name, which is not guaranteed unique.
+- `AudioMidiDeviceSpec` stores candidate names. Consumers own matching and
+  ambiguity handling. Audio device identity is defined by `dvice.device.device_key`.
 - Control RPC has no request IDs or reply envelope; use raw results or
   `ipc.Error`. The unused `ipc.Reply` model has been removed.
 
