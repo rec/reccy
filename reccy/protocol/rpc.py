@@ -99,7 +99,7 @@ class Client:
         )
         timer.start()
         try:
-            lines = connection.read_lines()
+            lines = connection.read_lines(max_bytes=ipc.MAX_IPC_MESSAGE_BYTES)
             _hello(connection, self.role, lines)
             request = Request(command=command, params=params)
             outcome = ipc.Outcome.unknown
@@ -190,12 +190,17 @@ class EventClient:
         if self.connection is not None or self.terminal_reason is not None:
             raise RuntimeError('RPC event client has already been started')
         try:
-            self.connection = ipc.client_connection(self.endpoint)
+            connection = ipc.client_connection(self.endpoint)
         except OSError:
             self._finish(EventCloseReason.transport_error)
             raise
-        self.closed = False
-        self.lines = self.connection.read_lines()
+        with self._close_lock:
+            if self.terminal_reason is not None:
+                connection.close()
+                raise ConnectionAbortedError('Event client closed during connection')
+            self.connection = connection
+            self.closed = False
+            self.lines = connection.read_lines(max_bytes=ipc.MAX_IPC_MESSAGE_BYTES)
         expired = threading.Event()
 
         def expire() -> None:
@@ -270,12 +275,12 @@ class EventClient:
                 reason = EventCloseReason.callback_error
                 self.on_event(message)
                 reason = EventCloseReason.peer_eof
-        except (OSError, ValidationError, UnicodeError) as error:
+        except (OSError, ValueError) as error:
             if reason == EventCloseReason.callback_error:
                 raise
             reason = (
                 EventCloseReason.protocol_error
-                if isinstance(error, (ValidationError, UnicodeError))
+                if isinstance(error, ValueError)
                 else EventCloseReason.transport_error
             )
             LOGGER.error('RPC event stream failed: %s', error)
@@ -395,9 +400,18 @@ class Server:
                         del self.event_queues[connection]
                         _stop_event_queue(pending)
 
+    def _accept(self, backend: ipc.ServerBackend) -> ipc.Connection | None:
+        try:
+            return backend.accept()
+        except OSError:
+            if self.running:
+                LOGGER.exception('RPC accept failed')
+                time.sleep(ipc.SOCKET_TIMEOUT)
+            return None
+
     def _accept_control(self) -> None:
         while self.running:
-            if (connection := self.control_backend.accept()) is not None:
+            if (connection := self._accept(self.control_backend)) is not None:
                 with self.lock:
                     if not self.running or not self.request_slots.acquire(
                         blocking=False
@@ -423,7 +437,7 @@ class Server:
 
     def _accept_events(self) -> None:
         while self.running:
-            if (connection := self.event_backend.accept()) is not None:
+            if (connection := self._accept(self.event_backend)) is not None:
                 with self.lock:
                     if not self.running or not self.event_slots.acquire(blocking=False):
                         connection.close()

@@ -524,12 +524,11 @@ def print_service_status(
 
 
 def _register_windows_task_command(path: Path) -> str:
-    python = _powershell_value(sys.executable)
     return (
         '$task = Get-Content '
         + _powershell_string(path)
         + ' | ConvertFrom-Json; '
-        + f'$action = New-ScheduledTaskAction -Execute {python} '
+        + '$action = New-ScheduledTaskAction -Execute $task.executable '
         + '-Argument $task.argument_string '
         + '-WorkingDirectory $task.working_directory; '
         + '$trigger = New-ScheduledTaskTrigger -AtLogOn; '

@@ -1,3 +1,4 @@
+import json
 import signal
 import subprocess
 import sys
@@ -239,7 +240,13 @@ def test_windows_install_registers_then_starts(
     runner = FakeRunner()
     controller = ServiceController(lyte_service(), Platform.windows, tmp_path, runner)
     metadata = service_metadata(Platform.windows, 'lyte', ['run'], controller.paths)
+    python = tmp_path / 'other environment' / 'python.exe'
+    metadata = metadata.model_copy(update={'executable': python})
     assert controller.install(metadata) is None
+    assert json.loads(controller.paths.service.read_bytes())['executable'] == str(
+        python
+    )
+    assert '-Execute $task.executable' in runner.commands[0][-1]
     assert len(runner.commands) == 2
     assert 'Register-ScheduledTask' in runner.commands[0][-1]
     assert 'Start-ScheduledTask' in runner.commands[1][-1]

@@ -113,6 +113,7 @@ class ServiceDefinition(BaseModel, frozen=True):
 
 class WindowsTaskDefinition(BaseModel, frozen=True):
     task_name: str
+    executable: str
     arguments: list[str]
     argument_string: str
     working_directory: Path

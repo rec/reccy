@@ -26,6 +26,41 @@ def test_rpc_call_reports_handshake_timeout(connected_peer: socket.socket) -> No
         rpc.Client(Path('/unused.sock'), timeout=0.02).call('status')
 
 
+def test_close_during_event_connect_disposes_late_transport(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = rpc.EventClient('unused', lambda event: None)
+    local, peer = socket.socketpair()
+
+    def connect(endpoint: str) -> ipc.Connection:
+        client.close()
+        return ipc.UnixSocketConnection(local)
+
+    monkeypatch.setattr(ipc, 'client_connection', connect)
+    with peer:
+        peer.settimeout(1)
+        with pytest.raises(ConnectionAbortedError):
+            client.start()
+        assert client.closed and client.wait_closed(0)
+        assert peer.recv(1) == b''
+
+
+@pytest.mark.parametrize('events', [True, False])
+def test_clients_reject_oversized_unterminated_frames(
+    connected_peer: socket.socket, monkeypatch: pytest.MonkeyPatch, events: bool
+) -> None:
+    monkeypatch.setattr(ipc, 'MAX_IPC_MESSAGE_BYTES', 128)
+    connected_peer.sendall(b'{"type":"hello","role":"test","version":2}\n' + b'x' * 129)
+    if events:
+        client = rpc.EventClient('unused', lambda event: None)
+        client.start()
+        assert client.wait_closed(1)
+        assert client.terminal_reason == rpc.EventCloseReason.protocol_error
+    else:
+        with pytest.raises(rpc.TransportError, match='Invalid RPC response'):
+            rpc.Client('unused').call('status')
+
+
 def test_event_subscription_times_out_during_hello(
     connected_peer: socket.socket, monkeypatch: pytest.MonkeyPatch
 ) -> None:

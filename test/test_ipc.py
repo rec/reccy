@@ -78,6 +78,47 @@ def test_stale_socket_cleanup_removes_refused_socket(unix_socket_path: Path) -> 
     assert not unix_socket_path.exists()
 
 
+def test_second_listener_cannot_displace_bound_socket(
+    unix_socket_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first = ipc.UnixSocketServerBackend(unix_socket_path)
+    second = ipc.UnixSocketServerBackend(unix_socket_path)
+    listen = socket.socket.listen
+
+    def before_listen(sock: socket.socket) -> None:
+        with pytest.raises(BlockingIOError):
+            second.start()
+        listen(sock)
+
+    monkeypatch.setattr(socket.socket, 'listen', before_listen)
+    first.start()
+    try:
+        with socket.socket(socket.AF_UNIX) as peer:
+            peer.connect(str(unix_socket_path))
+    finally:
+        first.close()
+
+
+def test_timer_start_failure_does_not_disable_future_writes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fail(timer: threading.Timer) -> None:
+        raise RuntimeError('thread limit')
+
+    local, peer = socket.socketpair()
+    connection = ipc.UnixSocketConnection(local)
+    with peer:
+        try:
+            with monkeypatch.context() as patch:
+                patch.setattr(threading.Timer, 'start', fail)
+                with pytest.raises(RuntimeError, match='thread limit'):
+                    connection.write('first')
+            assert connection.write('second')
+            assert peer.recv(6) == b'second'
+        finally:
+            connection.close()
+
+
 def test_stale_socket_cleanup_preserves_listening_socket(
     unix_socket_path: Path,
 ) -> None:

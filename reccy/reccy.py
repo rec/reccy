@@ -138,13 +138,14 @@ class Reccy(BaseModel, frozen=True):
     def start(self) -> None:
         if self._started:
             raise RuntimeError('Application is already started')
+        if self._rpc_server is not None:
+            raise RuntimeError('Finish closing the previous RPC server before restart')
         logging.configure()
         started = False
         try:
             self._stopping = False
             self._started = True
             self.on_started()
-            self.publish_status()
             if self.rpc_enabled:
                 self._rpc_server = rpc.Server(
                     self.control_endpoint,
@@ -154,16 +155,15 @@ class Reccy(BaseModel, frozen=True):
                     request_timeout=self.rpc_request_timeout,
                 )
                 self._rpc_server.start()
+            self.publish_status()
             started = True
         finally:
             if not started:
                 self._started = False
-                try:
-                    if self._rpc_server is not None:
-                        self._rpc_server.close()
-                finally:
+                if self._rpc_server is not None:
+                    self._rpc_server.close()
                     self._rpc_server = None
-                    self.on_closed()
+                self.on_closed()
 
     def close(self) -> None:
         if not self._started and self._rpc_server is None:

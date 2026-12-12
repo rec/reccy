@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 
 from reccy.protocol import ipc, rpc
-from reccy.reccy import Reccy
+from reccy.reccy import Reccy, ReccyStatus
 
 
 @pytest.mark.parametrize('failure', ['on_started', 'publish_status', 'on_stopping'])
@@ -121,6 +121,29 @@ def test_resources_remain_open_until_rpc_workers_finish(
     with pytest.raises(TimeoutError, match='workers did not stop'):
         application.close()
     assert closed == 0
+    with pytest.raises(RuntimeError, match='Finish closing'):
+        application.start()
 
     application.close()
     assert closed == 1
+    assert attempts == 2
+
+
+def test_failed_bind_preserves_live_status(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class Application(Reccy):
+        name = 'busy'
+        rpc_enabled = True
+        status_model = ReccyStatus
+
+    def fail(server: rpc.Server) -> None:
+        raise OSError('endpoint busy')
+
+    monkeypatch.setattr(rpc.Server, 'start', fail)
+    app = Application(home=tmp_path)
+    app.status_path.parent.mkdir(parents=True)
+    app.status_path.write_bytes(b'previous')
+    with pytest.raises(OSError, match='endpoint busy'):
+        app.start()
+    assert app.status_path.read_bytes() == b'previous'

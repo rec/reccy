@@ -76,7 +76,9 @@ blob from a host-approved local Git repository into the bounded store. It does
 not check out files or run filters, hooks, or lazy remote fetches. Symlinks,
 submodules, and unresolved Git LFS pointers are rejected. The returned Git blob
 ID is transport evidence and remains distinct from the entry's file SHA-256.
-Remote fetching and transport-cache limits remain host work.
+For a remote file, use `git_assets.import_remote_git_file()` with an approved
+URL and a bare transport repository on quota-limited storage. Allow room for
+Git history as well as the selected blob.
 
 `http_assets.open_https_asset()` resolves a declared immutable HTTPS object.
 The host authorizes the initial URL and each redirect and supplies credentials
@@ -85,10 +87,8 @@ is opened offline by SHA-256 and length. Otherwise the adapter bounds encoded
 and decoded transfer, handles identity and gzip bodies, and checks the declared
 content identity before publication. Cross-origin redirects drop Authorization,
 Cookie, and Proxy-Authorization headers. `no-store` and `Vary: *` responses are
-verified in bounded memory for the current use and are not persisted. HTTP
-freshness, conditional validation, and mutable current-URL imports remain
-separate future work; this adapter never treats a changed URL body as a score
-update.
+verified in bounded memory for the current use and are not persisted. Use
+`open_current_https_asset()` instead when the URL selects the latest version.
 `reccy.runtime.http_freshness.response_freshness()` calculates explicit
 private-cache lifetime and corrected age from response and request headers.
 It grants no heuristic or stale reuse. `reccy.runtime.http_current`
@@ -119,8 +119,7 @@ missing or stale response record grants no retention.
 read-only, and `collect()` rechecks roots under the store-wide metadata claim
 before deleting manifests and then unreachable objects. Rules may select an
 asset category, source/media kind, source key, or tags. A missing rule leaves an
-unrooted entry eligible. URL/Git acquisition, HTTP freshness, providers and
-capture streams remain host-specific later stages of Ufor's asset-cache plan.
+unrooted entry eligible.
 `inspect_recovery()` reports staged files and objects with no entry manifest,
 including byte counts, without deleting them. It labels capture recovery
 records separately from raw staging files. A staged file might still have a
@@ -198,23 +197,6 @@ Use `open_record()` while selecting a record and opening its fragments so the
 record cannot expire between those operations. `collect()` removes eligible
 records and releases fragment pins only after all records using those fragments
 are gone. Follow it with `AssetStore.collect()` to reclaim eligible entry bytes.
-
-## Consumer migration checklist
-
-These five projects should read the relevant sections and adopt the listed APIs:
-
-| Project | Features to adopt |
-|---|---|
-| Tuney | Atomic output, validated configuration edits, local resource claims |
-| Streamo | Atomic output, retry scheduling |
-| Recs | Validated configuration edits, event connection completion, local resource claims |
-| Showco | Event connection completion |
-| Lyte | Retry scheduling |
-| Ufor hosts | Verified finite asset store |
-
-The Ufor format library remains free of cache I/O. A host resolving Ufor asset
-locations can adopt the verified finite asset store. Showco may also adopt retry
-scheduling later, but that is optional and outside the initial migration scope.
 
 ## Atomic output
 
@@ -306,11 +288,11 @@ command replay or implicit retry. Local close wakes owners after transport clean
 but does not join a callback already executing. Applications must coordinate their
 callback-owned resources separately. Use a fresh EventClient for reconnection.
 
-Showco migration: use completion to wake its waveform reconnect loop, retaining
-subscription activation, stop handling and retry policy. Recs watch migration:
-stop waiting when the connection ends even without a final status event. Neither
-migration is implemented. Initial snapshot/event ordering remains unchanged and
-is not an atomic handoff guarantee.
+A successful `EventClient.start()` means the subscription was sent. Events
+published before the server registers it can be missed. Fetch a status
+snapshot after connecting and after each reconnect. Reconcile again
+periodically if correctness depends on current state, since even the first
+snapshot can precede registration. Treat events as prompts to refresh.
 
 ## Local resource claims
 

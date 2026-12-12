@@ -95,14 +95,6 @@ Here `main` accepts an argv list. For an entry point that reads `sys.argv`, repl
 its contents in the adapter with `['my-app', 'config', *sys.argv[1:]]`, then call
 `main()`. The fixture resets argv before each invocation.
 
-`test/test_cli_help_regression.py` exercises real baseline creation, matching and
-mismatch detection when pytest-regressions is installed. It skips otherwise, so
-Reccy does not require that optional consumer test dependency.
-
-## Rollout
-
-1. Move Tuney's normalization and top-level regression test to the helper,
-   retaining Tuney's separate option-policy tests.
-2. Adopt it in each other CLI application where stable help output is part of the
-   public interface, adding `pytest-regressions` only to consumers that do not
-   already provide `file_regression`.
+Review baseline diffs for unintended option, default or usage changes.
+For an intentional change, run the affected test with `--force-regen`,
+inspect the updated file, rerun without the flag and commit the baseline.

@@ -13,6 +13,8 @@ from pathlib import Path
 
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
+from ..runtime.claims import ResourceClaim
+
 PIPE_CONNECT_TIMEOUT = 0.2
 SOCKET_TIMEOUT = 0.2
 WRITE_TIMEOUT = 0.2
@@ -326,15 +328,22 @@ class ProtocolClient:
 class UnixSocketServerBackend:
     def __init__(self, endpoint: Path) -> None:
         self.endpoint = endpoint
+        self.claim = ResourceClaim(endpoint.with_name(endpoint.name + '.lock'))
         self.socket: socket.socket | None = None
 
     def start(self) -> None:
-        self.endpoint.parent.mkdir(parents=True, exist_ok=True)
-        remove_stale_socket(self.endpoint)
-        self.socket = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        self.socket.bind(str(self.endpoint))
-        self.socket.listen()
-        self.socket.settimeout(SOCKET_TIMEOUT)
+        self.claim.acquire()
+        started = False
+        try:
+            remove_stale_socket(self.endpoint)
+            self.socket = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            self.socket.bind(str(self.endpoint))
+            self.socket.listen()
+            self.socket.settimeout(SOCKET_TIMEOUT)
+            started = True
+        finally:
+            if not started:
+                self.close()
 
     def accept(self) -> Connection | None:
         if self.socket is None:
@@ -343,13 +352,14 @@ class UnixSocketServerBackend:
             conn, _ = self.socket.accept()
         except TimeoutError:
             return None
-        except OSError:
-            return None
         return UnixSocketConnection(conn)
 
     def close(self) -> None:
-        if self.socket is not None:
-            self.socket.close()
+        try:
+            if self.socket is not None:
+                self.socket.close()
+        finally:
+            self.claim.release()
 
 
 class UnixSocketConnection:
@@ -405,10 +415,7 @@ class WindowsPipeServerBackend:
     def accept(self) -> Connection | None:
         if self.listener is None:
             return None
-        try:
-            return WindowsPipeConnection(self.listener.accept())
-        except OSError:
-            return None
+        return WindowsPipeConnection(self.listener.accept())
 
     def close(self) -> None:
         if self.listener is not None:
@@ -533,5 +540,8 @@ def _write_with_timeout(
         return not expired.is_set()
     finally:
         timer.cancel()
-        timer.join()
-        lock.release()
+        try:
+            if timer.ident is not None:
+                timer.join()
+        finally:
+            lock.release()

@@ -103,9 +103,10 @@ def windows_task(
     paths: models.ServicePaths,
     service: models.ServiceSpec,
 ) -> models.WindowsTaskDefinition:
-    arguments = _service_runner_arguments(value, paths, service)[1:]
+    executable, *arguments = _service_runner_arguments(value, paths, service)
     return models.WindowsTaskDefinition(
         task_name=service.name,
+        executable=executable,
         arguments=arguments,
         argument_string=subprocess.list2cmdline(arguments),
         working_directory=paths.home,

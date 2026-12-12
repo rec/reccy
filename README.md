@@ -57,9 +57,10 @@ be passed directly to an RPC client.
 
 `ProtocolClient` and `EventClient` are single-use after connecting; create a new
 client to reconnect. Both expose `close()` to release their local connection.
-`ProtocolClient.shutdown()` requests shutdown of the peer instead. Application
+After hello, `ProtocolClient.request_shutdown()` asks the peer to stop. Application
 messages are accepted only after hello, and event subscription startup has a
-one-second deadline. Set RPC request deadlines using
+one-second deadline. RPC requests are limited to 64 KiB, replies and events to
+1 MiB per frame. Set RPC request deadlines using
 `rpc.Client(endpoint, timeout=...).call(...)`.
 
 RPC server shutdown disconnects accepted clients, including incomplete handshakes.
@@ -82,7 +83,8 @@ budget is 31 seconds including connection setup; the server handler budget is
 `Reccy.start()` rejects an already-started application. `close()` is idempotent.
 RPC cleanup and `on_closed()` run even if startup, shutdown hooks, or status
 publication fail. Release application-owned resources in `on_closed()` and allow
-for partial startup there. Exceptions still propagate to the caller.
+for partial startup there. If RPC shutdown times out, `on_closed()` is deferred.
+Let handlers finish and retry `close()` before calling `start()` again.
 
 Set `status_model` to a `ReccyStatus` subclass to enable status persistence. The
 default snapshot constructs that model, and the service controller reads the same
@@ -90,14 +92,13 @@ model. Override `status_snapshot()` when additional required fields need values.
 Status retains the latest 1,000 errors. Every error is also logged; older log
 history is subject to the configured log retention policy.
 
-Service lifecycle results confirm manager command completion, not the running
-state (`running=None`). Call `status()` to observe the manager's current state.
-Installation requests startup on every platform. Failed or interrupted install
-and uninstall operations attempt to restore prior local files and manager state;
-rollback failures are attached to the original error. Manager operations cannot
-be made atomic, so an already-unloaded service may still require
-manager-specific attention. Linux reloads its manager after removing the unit
-file and before deleting metadata.
+Service commands return None on completion. Call `status()` to check the
+manager's current running state. Installation starts the service except
+when you select Linux manual mode. Switching to manual mode disables
+and stops the previous unit first. If installation then fails, check the
+restored unit and rollback diagnostics. Run `systemctl --user daemon-reload`
+and `systemctl --user start UNIT` to resume it. Use `enable --now UNIT`
+instead of `start UNIT` only if you also want automatic startup back.
 
 `logging.configure(path=..., service_name=...)` replaces root handlers and redirects
 stdout/stderr to the rotating file. Repeating the same path reuses the stream.
@@ -109,7 +110,7 @@ only the log level changes.
 ## Service installation contract
 
 Installation requires a normal Python interpreter; frozen applications are
-rejected before any files are written. Definitions use the installing interpreter
+rejected before any files are written. Definitions use the configured executable or the installing interpreter
 and run `reccy.services.runner`, which configures logging and runs the application
 module with the recorded arguments. Reinstall after changing interpreters.
 
@@ -249,8 +250,6 @@ the manager's `running` value is a separate observation.
 - `ServiceSpec.socket_file` is the generic control socket's relative path. Its
   existing `gui.sock` basename is retained to avoid changing endpoint discovery;
   it does not imply a GUI-only service.
-- `ProtocolClient.shutdown()` sends a peer-shutdown request; `close()` releases
-  the local connection. Neither name is an alias for the other.
 - `run_main()` reports interruption on stderr and returns 130, distinct from
   successful completion.
 - `linux_xdg_autostart()` only renders a desktop entry. Its caller owns writing

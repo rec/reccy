@@ -1,5 +1,6 @@
 import socket
 import sys
+import threading
 from collections.abc import Iterator
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -92,6 +93,35 @@ def test_pipe_reader_accepts_existing_serialized_messages_with_a_limit() -> None
         sender.send_bytes(b'hello\n')
         lines = ipc.WindowsPipeConnection(receiver).read_lines(max_bytes=128)
         assert next(lines) == 'hello\n'
+
+
+def test_persistent_accept_failure_is_reported_and_throttled(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    failed = threading.Event()
+    calls = 0
+
+    def fail() -> None:
+        nonlocal calls
+        calls += 1
+        failed.set()
+        raise OSError('descriptor limit')
+
+    with TemporaryDirectory(dir='/tmp' if sys.platform != 'win32' else None) as root:
+        if sys.platform == 'win32':
+            pytest.skip('Unix sockets')
+        server = rpc.Server(
+            Path(root) / 'a', Path(root) / 'b', lambda r, c: 'ok', role='test'
+        )
+        monkeypatch.setattr(server.control_backend, 'accept', fail)
+        server.start()
+        try:
+            assert failed.wait(1)
+            assert not threading.Event().wait(0.03)
+            assert calls == 1
+        finally:
+            server.close()
+        assert 'descriptor limit' in caplog.text
 
 
 def test_pipe_reader_rejects_oversized_serialized_frames() -> None:
