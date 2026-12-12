@@ -6,6 +6,7 @@ import pytest
 from pydantic import ValidationError
 
 from reccy.services import paths, renderers
+from reccy.services.lyte import LYTE_SERVICE
 from reccy.services.models import Platform, ServiceSpec
 
 
@@ -15,7 +16,7 @@ def executable(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_paths_support_service_identity() -> None:
-    service = lyte_service()
+    service = LYTE_SERVICE
 
     linux = paths.service_paths(service, Platform.linux, Path('/home/tom'))
     macos = paths.service_paths(service, Platform.macos, Path('/Users/tom'))
@@ -24,6 +25,7 @@ def test_paths_support_service_identity() -> None:
     assert linux.metadata == Path('/home/tom/.config/lyte/daemon.json')
     assert linux.service == Path('/home/tom/.config/systemd/user/lyte.service')
     assert linux.control_endpoint == Path('/home/tom/.local/state/lyte/gui.sock')
+    assert macos.control_endpoint == Path('/Users/tom/.local/state/lyte/gui.sock')
     assert macos.service == Path(
         '/Users/tom/Library/LaunchAgents/com.swirly.lyte.plist'
     )
@@ -44,7 +46,7 @@ def test_service_identity_is_validated() -> None:
 
 @pytest.mark.parametrize('label', ['/tmp/escape', '../escape', r'..\escape', '.', '..'])
 def test_service_label_cannot_escape_definition_directory(label: str) -> None:
-    values = lyte_service().model_dump()
+    values = LYTE_SERVICE.model_dump()
     values['launchd_label'] = label
     with pytest.raises(ValidationError, match='filename-safe'):
         ServiceSpec.model_validate(values)
@@ -53,7 +55,7 @@ def test_service_label_cannot_escape_definition_directory(label: str) -> None:
 @pytest.mark.parametrize('field', ['description', 'display_name'])
 @pytest.mark.parametrize('value', ['name\nExec=bad', 'name\rnew', 'name\x00'])
 def test_service_text_rejects_control_characters(field: str, value: str) -> None:
-    values = lyte_service().model_dump()
+    values = LYTE_SERVICE.model_dump()
     values[field] = value
     with pytest.raises(ValidationError, match='control characters'):
         ServiceSpec.model_validate(values)
@@ -72,7 +74,7 @@ def test_service_environment_variable_is_validated() -> None:
 
 
 def test_macos_launch_agent() -> None:
-    service = lyte_service()
+    service = LYTE_SERVICE
     service_paths = paths.service_paths(service, Platform.macos, Path('/Users/tom'))
     metadata = renderers.service_metadata(
         Platform.macos, 'lyte', ['run-daemon'], service_paths
@@ -101,7 +103,7 @@ def test_macos_launch_agent() -> None:
 
 
 def test_macos_launch_agent_uses_configured_executable() -> None:
-    service = lyte_service()
+    service = LYTE_SERVICE
     service_paths = paths.service_paths(service, Platform.macos, Path('/Users/tom'))
     metadata = renderers.service_metadata(
         Platform.macos, 'lyte', ['run-daemon'], service_paths
@@ -114,7 +116,7 @@ def test_macos_launch_agent_uses_configured_executable() -> None:
 
 
 def test_linux_systemd_unit() -> None:
-    service = lyte_service()
+    service = LYTE_SERVICE
     service_paths = paths.service_paths(service, Platform.linux, Path('/home/tom'))
     metadata = renderers.service_metadata(
         Platform.linux,
@@ -126,7 +128,7 @@ def test_linux_systemd_unit() -> None:
     definition = renderers.linux_systemd_unit(metadata, service_paths, service)
 
     assert definition.path == Path('/home/tom/.config/systemd/user/lyte.service')
-    assert 'Description=lyte lighting daemon' in definition.content
+    assert 'Description=lyte lighting service' in definition.content
     assert (
         'ExecStart=/opt/lyte/bin/lyte -m reccy.services.runner '
         '/home/tom/.local/state/lyte/lyte.log lyte lyte run-daemon --midi Launchkey'
@@ -142,7 +144,7 @@ def test_linux_systemd_unit() -> None:
 
 
 def test_linux_xdg_autostart() -> None:
-    service = lyte_service()
+    service = LYTE_SERVICE
     service_paths = paths.service_paths(service, Platform.linux, Path('/home/tom'))
     metadata = renderers.service_metadata(
         Platform.linux, 'lyte', ['run-daemon'], service_paths
@@ -161,7 +163,7 @@ def test_linux_xdg_autostart() -> None:
 
 
 def test_windows_task_definition() -> None:
-    service = lyte_service()
+    service = LYTE_SERVICE
     service_paths = paths.service_paths(service, Platform.windows, Path('C:/Users/tom'))
     metadata = renderers.service_metadata(
         Platform.windows,
@@ -191,7 +193,7 @@ def test_explicit_windows_home_overrides_environment(
 ) -> None:
     monkeypatch.setenv('APPDATA', '/other/roaming')
     monkeypatch.setenv('LOCALAPPDATA', '/other/local')
-    service = lyte_service()
+    service = LYTE_SERVICE
     explicit = paths.service_paths(service, Platform.windows, Path('/chosen'))
     default = paths.service_paths(service, Platform.windows)
     assert explicit.metadata == Path('/chosen/AppData/Roaming/lyte/daemon.json')
@@ -215,7 +217,7 @@ def test_explicit_windows_home_overrides_environment(
 def test_linux_command_argument_escaping(
     argument: str, desktop: str, systemd: str
 ) -> None:
-    service = lyte_service()
+    service = LYTE_SERVICE
     home = Path('/home/tom')
     service_paths = paths.service_paths(service, Platform.linux, home)
     metadata = renderers.service_metadata(
@@ -229,14 +231,3 @@ def test_linux_command_argument_escaping(
     assert next(
         s for s in unit.content.splitlines() if s.startswith('ExecStart=')
     ).endswith(' ' + systemd)
-
-
-def lyte_service() -> ServiceSpec:
-    return ServiceSpec(
-        name='lyte',
-        display_name='lyte',
-        description='lyte lighting daemon',
-        launchd_label='com.swirly.lyte',
-        daemon_env_var='LYTE_DAEMON',
-        windows_pipe=r'\\.\pipe\lyte',
-    )
