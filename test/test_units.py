@@ -5,6 +5,7 @@ from typing import Annotated
 import pytest
 import tyro
 from pydantic import BaseModel, Field, TypeAdapter, ValidationError
+from typing_extensions import TypeForm
 
 from reccy.configuration import units
 from reccy.configuration.tyro import unit_spec
@@ -52,32 +53,17 @@ def test_clock_seconds_reject_next_minute(value: str) -> None:
     ],
 )
 def test_units_normalize_to_numbers(
-    annotation: object, value: object, expected: int | float
+    annotation: TypeForm[int | float], value: object, expected: int | float
 ) -> None:
     result = TypeAdapter(annotation).validate_python(value)
     assert result == expected
     assert isinstance(result, type(expected))
     if isinstance(value, str):
+        assert hasattr(result, 'provenance')
         assert result.provenance == units.UnitProvenance(
             authored=value,
             normalized=expected,
-            canonical_unit={
-                units.Seconds: 'second',
-                units.Milliseconds: 'millisecond',
-                units.WholeMilliseconds: 'millisecond',
-                units.Hertz: 'hertz',
-                units.WholeHertz: 'hertz',
-                units.BitsPerSecond: 'bit_per_second',
-                units.WholeBitsPerSecond: 'bit_per_second',
-                units.WholeKilobitsPerSecond: 'kilobit_per_second',
-                units.FramesPerSecond: 'frame_per_second',
-                units.WholeFramesPerSecond: 'frame_per_second',
-                units.Decibels: 'decibel',
-                units.Pixels: 'pixel',
-                units.MusicalCents: 'musical_cent',
-                units.Bytes: 'byte',
-                units.Megabytes: 'megabyte',
-            }[annotation],
+            canonical_unit=CANONICAL_UNITS[annotation],
         )
     else:
         assert type(result) is type(expected)
@@ -111,7 +97,7 @@ def test_units_normalize_to_numbers(
     ],
 )
 def test_invalid_or_inexact_units_are_rejected(
-    annotation: object, value: object
+    annotation: TypeForm[int | float], value: object
 ) -> None:
     with pytest.raises(ValidationError):
         TypeAdapter(annotation).validate_python(value)
@@ -180,7 +166,7 @@ class CliConfig(BaseModel, frozen=True):
 def test_tyro_parses_unit_spec() -> None:
     value = tyro.cli(CliConfig, args=['--interval', '250ms'])
     assert value.interval == 0.25
-    assert value.interval.provenance.authored == '250ms'
+    assert units.collect_unit_provenance(value)['/interval'].authored == '250ms'
 
 
 class Nested(BaseModel, frozen=True):
@@ -236,6 +222,7 @@ def test_revalidation_preserves_provenance() -> None:
 def test_copy_preserves_and_arithmetic_drops_provenance() -> None:
     value = TypeAdapter(units.Seconds).validate_python('250ms')
     copied = TypeAdapter(units.Seconds).validate_python(value)
+    assert hasattr(value, 'provenance') and hasattr(copied, 'provenance')
     assert copied.provenance == value.provenance
     assert type(value + 1) is float
 
@@ -245,10 +232,12 @@ def test_copy_preserves_and_arithmetic_drops_provenance() -> None:
     [(units.Seconds, '250ms'), (units.WholeHertz, '48kHz')],
 )
 def test_python_copies_preserve_quantity_and_authored_provenance(
-    annotation: object, authored: str
+    annotation: TypeForm[int | float], authored: str
 ) -> None:
     value = TypeAdapter(annotation).validate_python(authored)
+    assert hasattr(value, 'provenance')
     for copied in [copy(value), deepcopy(value)]:
+        assert hasattr(copied, 'provenance')
         assert copied == value
         assert copied.provenance == value.provenance
         assert copied is not value
@@ -309,3 +298,22 @@ def test_fresh_registry_has_unambiguous_units_without_redefinition_warnings(
         assert units.magnitude('96 css_pixel', 'inch') == 1
         assert units.magnitude('1 dot', 'pixel') == 1
     assert not [r for r in caplog.records if r.name.startswith('pint')]
+
+
+CANONICAL_UNITS: dict[TypeForm[int | float], str] = {
+    units.Seconds: 'second',
+    units.Milliseconds: 'millisecond',
+    units.WholeMilliseconds: 'millisecond',
+    units.Hertz: 'hertz',
+    units.WholeHertz: 'hertz',
+    units.BitsPerSecond: 'bit_per_second',
+    units.WholeBitsPerSecond: 'bit_per_second',
+    units.WholeKilobitsPerSecond: 'kilobit_per_second',
+    units.FramesPerSecond: 'frame_per_second',
+    units.WholeFramesPerSecond: 'frame_per_second',
+    units.Decibels: 'decibel',
+    units.Pixels: 'pixel',
+    units.MusicalCents: 'musical_cent',
+    units.Bytes: 'byte',
+    units.Megabytes: 'megabyte',
+}

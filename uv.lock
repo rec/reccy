@@ -340,6 +340,7 @@ dependencies = [
     { name = "pint" },
     { name = "pydantic" },
     { name = "tomlkit" },
+    { name = "typing-extensions" },
     { name = "tyro" },
 ]
 
@@ -358,6 +359,7 @@ requires-dist = [
     { name = "pint", specifier = ">=0.24.4" },
     { name = "pydantic", specifier = ">=2.13.4" },
     { name = "tomlkit", specifier = ">=0.15.2" },
+    { name = "typing-extensions", specifier = ">=4.14.1" },
     { name = "tyro", specifier = ">=1.0.13" },
 ]
 

@@ -10,6 +10,7 @@ dependencies = [
     "pint>=0.24.4",
     "pydantic>=2.13.4",
     "tomlkit>=0.15.2",
+    "typing-extensions>=4.14.1",
     "tyro>=1.0.13",
 ]
 classifiers = [

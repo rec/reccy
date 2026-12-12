@@ -3,12 +3,13 @@ from typing import TypeVar
 
 import tyro
 from pydantic import TypeAdapter, ValidationError
+from typing_extensions import TypeForm
 from tyro.constructors import PrimitiveConstructorSpec
 
 _T = TypeVar('_T')
 
 
-def unit_spec(annotation: object, metavar: str) -> PrimitiveConstructorSpec:
+def unit_spec(annotation: TypeForm[object], metavar: str) -> PrimitiveConstructorSpec:
     adapter = TypeAdapter(annotation)
 
     def parse(args: list[str]) -> object:
