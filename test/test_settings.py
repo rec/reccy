@@ -223,6 +223,8 @@ def test_save_has_explicit_durability_policy(
     calls: list[int] = []
     monkeypatch.setattr(os, 'fsync', calls.append)
     path = tmp_path / ('settings' + suffix)
-    settings.save(path, Preferences(), sync=sync)
+    value = Preferences(names=['Café', '東京'])
+    settings.save(path, value, sync=sync)
+    assert 'Café' in path.read_bytes().decode()
     assert bool(calls) is sync
-    assert settings.load(path, Preferences) == Preferences()
+    assert settings.load(path, Preferences) == value

@@ -1,14 +1,22 @@
 """Atomic publication for writers that require an output path."""
 
 import os
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
+from pydantic import BaseModel
+
+
+def write_record(path: Path, value: BaseModel) -> None:
+    """Publish a complete UTF-8 JSON record, retaining all fields."""
+    with atomic_output(path, sync=True) as temporary:
+        temporary.write_bytes((value.model_dump_json() + '\n').encode())
+
 
 @contextmanager
-def atomic_output(path: Path, *, sync: bool = False) -> Iterator[Path]:
+def atomic_output(path: Path, *, sync: bool = False) -> Generator[Path]:
     """Publish a completed sibling temporary file; concurrent last replacement wins.
 
     Create missing parent directories. Writers must close their handles before

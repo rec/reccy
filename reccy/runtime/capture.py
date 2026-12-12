@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from collections import deque
-from collections.abc import Buffer, Callable, Iterator
+from collections.abc import Buffer, Callable, Generator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from enum import auto
@@ -29,7 +29,7 @@ from .assets import (
     SourceKind,
 )
 from .claims import ResourceClaim
-from .files import atomic_output
+from .files import write_record
 
 
 class CaptureError(RuntimeError):
@@ -269,7 +269,7 @@ class CaptureStore:
     @contextmanager
     def open_record(
         self, kind: CaptureRecordKind, capture_id: str
-    ) -> Iterator[CaptureManifest | CaptureRecovery]:
+    ) -> Generator[CaptureManifest | CaptureRecovery]:
         """Keep a selected record and its fragment pins while consuming it."""
         self._prepare_directories()
         lease_path = self.root / 'state' / 'capture-leases' / f'{uuid4().hex}.json'
@@ -384,7 +384,7 @@ class CaptureStore:
         self._validate_name(name)
         with ResourceClaim(self._metadata_lock(), timeout=5):
             self.capture(capture_id)
-            self._write_model(
+            write_record(
                 self.root / 'state' / 'capture-references' / f'{name}.json',
                 CaptureReference(capture_id=capture_id),
             )
@@ -437,14 +437,14 @@ class CaptureStore:
     def _record_recovery(self, recovery: CaptureRecovery) -> None:
         self._prepare_directories()
         with ResourceClaim(self._metadata_lock(), timeout=5):
-            self._write_model(self._recovery_path(recovery.id), recovery)
+            write_record(self._recovery_path(recovery.id), recovery)
 
     def _salvage_publish(
         self, recovery: CaptureRecovery, manifest: CaptureManifest
     ) -> None:
         self._prepare_directories()
         with ResourceClaim(self._metadata_lock(), timeout=5):
-            self._write_model(self._recovery_path(recovery.id), recovery)
+            write_record(self._recovery_path(recovery.id), recovery)
             self._write_new_model(self._capture_path(manifest.id), manifest)
 
     def _prepare_directories(self) -> None:
@@ -598,18 +598,14 @@ class CaptureStore:
 
     def _read_model[Model: BaseModel](self, path: Path, model: type[Model]) -> Model:
         try:
-            return model.model_validate_json(path.read_text())
+            return model.model_validate_json(path.read_bytes())
         except FileNotFoundError as error:
             raise CaptureError(f'Unknown capture record {path.name}') from error
 
     def _write_new_model(self, path: Path, value: BaseModel) -> None:
         if path.exists():
             raise CaptureError(f'Capture record already exists: {path.name}')
-        self._write_model(path, value)
-
-    def _write_model(self, path: Path, value: BaseModel) -> None:
-        with atomic_output(path, sync=True) as temporary:
-            temporary.write_text(value.model_dump_json() + '\n')
+        write_record(path, value)
 
     def _validate_name(self, name: str) -> None:
         if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._/-]*', name) or any(

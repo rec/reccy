@@ -28,7 +28,7 @@ def check_pages(
         if page in seen:
             continue
         parsed = DocumentationPage()
-        parsed.feed(page.read_text())
+        parsed.feed(page.read_text(encoding='utf-8'))
         seen.add(page)
         targets: list[Path] = []
         current = urljoin(base, page.relative_to(root).as_posix())

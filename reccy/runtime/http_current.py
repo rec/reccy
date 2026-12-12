@@ -5,7 +5,7 @@ from __future__ import annotations
 import gzip
 import hashlib
 import json
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Generator, Mapping
 from contextlib import ExitStack, contextmanager
 from datetime import UTC, datetime
 from email.message import Message
@@ -26,7 +26,7 @@ from .assets import (
     source_fingerprint,
 )
 from .claims import ResourceClaim
-from .files import atomic_output
+from .files import write_record
 from .http_assets import _authorize, _BoundedReader, _content_length, _open_response
 from .http_freshness import (
     HTTPRecord,
@@ -48,7 +48,7 @@ def open_current_https_asset(
     timeout: float,
     headers: Mapping[str, str] | None = None,
     media_kind: MediaKind = MediaKind.other,
-) -> Iterator[tuple[ObjectIdentity, BinaryIO]]:
+) -> Generator[tuple[ObjectIdentity, BinaryIO]]:
     """Open the current response, validating stale records without stale fallback.
 
     The request key includes every supplied header, which is conservative for
@@ -265,7 +265,7 @@ def _resolve_current(
 
 def _read_record(path: Path) -> HTTPRecord | None:
     try:
-        return HTTPRecord.model_validate_json(path.read_text())
+        return HTTPRecord.model_validate_json(path.read_bytes())
     except FileNotFoundError:
         return None
 
@@ -304,9 +304,7 @@ def _response_headers(headers: Mapping[str, str] | Message) -> dict[str, str]:
 
 def _write_record(store: AssetStore, path: Path, record: HTTPRecord) -> None:
     with ResourceClaim(store.root / 'state' / 'metadata.lock', timeout=5):
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with atomic_output(path, sync=True) as temporary:
-            temporary.write_text(record.model_dump_json() + '\n')
+        write_record(path, record)
 
 
 def _remove_record(store: AssetStore, path: Path) -> None:

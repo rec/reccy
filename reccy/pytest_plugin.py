@@ -62,7 +62,7 @@ def sample_config_regression(
                 raise ValueError(f'No .git/ or doc/ directory above {request.path}')
         generated = tmp_path / 'sample.toml'
         write_sample_config(model, generated)
-        text = generated.read_text()
+        text = generated.read_text(encoding='utf-8')
         path.parent.mkdir(parents=True, exist_ok=True)
         file_regression.check(text, fullpath=path)
         return text

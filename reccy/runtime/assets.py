@@ -15,7 +15,7 @@ import re
 import shutil
 import stat
 import sys
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from enum import auto
@@ -29,7 +29,7 @@ from strenum import StrEnum
 
 from ..configuration.validators import validate_json
 from .claims import ResourceClaim, ResourceClaimConflict
-from .files import atomic_output
+from .files import atomic_output, write_record
 from .http_freshness import HTTPRecord, response_freshness
 
 
@@ -139,7 +139,7 @@ def open_verified_file(
     expected: ObjectIdentity,
     *,
     trusted_immutable: bool,
-) -> Iterator[BinaryIO]:
+) -> Generator[BinaryIO]:
     """Read a trusted immutable file in place through its verified handle."""
     if not trusted_immutable:
         raise ValueError('direct reads require a trusted immutable source')
@@ -516,13 +516,13 @@ class AssetStore:
             ) from error
 
     @contextmanager
-    def open_entry(self, entry_id: str) -> Iterator[BinaryIO]:
+    def open_entry(self, entry_id: str) -> Generator[BinaryIO]:
         """Open verified bytes while a durable lease prevents their collection."""
         with self._open_selected(entry_id=entry_id) as file:
             yield file
 
     @contextmanager
-    def verified_path(self, entry_id: str) -> Iterator[Path]:
+    def verified_path(self, entry_id: str) -> Generator[Path]:
         """Lease and verify a stored path until its external consumer has exited.
 
         The host must keep this context open until all child readers stop. Only
@@ -532,7 +532,7 @@ class AssetStore:
             yield self.object_path(self.entry(entry_id).object)
 
     @contextmanager
-    def open_expected(self, expected: ObjectIdentity) -> Iterator[BinaryIO]:
+    def open_expected(self, expected: ObjectIdentity) -> Generator[BinaryIO]:
         """Open retained bytes by identity after the host authorizes the request."""
         with self._open_selected(expected=expected) as file:
             yield file
@@ -542,7 +542,7 @@ class AssetStore:
         self._validate_name(name)
         with ResourceClaim(self._metadata_lock(), timeout=5):
             self.entry(entry_id)
-            self._write_model(
+            write_record(
                 self.root / 'state' / 'references' / f'{name}.json',
                 AssetReference(entry_id=entry_id),
             )
@@ -758,7 +758,7 @@ class AssetStore:
             return candidates
 
     @contextmanager
-    def _recovery_claims(self) -> Iterator[None]:
+    def _recovery_claims(self) -> Generator[None]:
         try:
             with (
                 ResourceClaim(self._admission_lock()),
@@ -814,7 +814,7 @@ class AssetStore:
         *,
         entry_id: str | None = None,
         expected: ObjectIdentity | None = None,
-    ) -> Iterator[BinaryIO]:
+    ) -> Generator[BinaryIO]:
         lease_id = uuid4().hex
         lease_path = self.root / 'state' / 'leases' / f'{lease_id}.json'
         with ResourceClaim(
@@ -849,7 +849,7 @@ class AssetStore:
                 with ResourceClaim(self._metadata_lock(), timeout=5):
                     lease_path.unlink(missing_ok=True)
                     if consumed:
-                        self._write_model(
+                        write_record(
                             self.root / 'state' / 'access' / f'{entry.id}.json',
                             AssetAccess(consumed_at=datetime.now(UTC)),
                         )
@@ -892,7 +892,7 @@ class AssetStore:
             self._write_new_model(self._entry_path(entry.id), entry)
 
     @contextmanager
-    def _stage(self, contents: bytes) -> Iterator[Path]:
+    def _stage(self, contents: bytes) -> Generator[Path]:
         staged: Path | None = None
         try:
             self._check_staging_growth(
@@ -911,7 +911,7 @@ class AssetStore:
     @contextmanager
     def _stage_stream(
         self, source: _ByteReader, maximum_bytes: int
-    ) -> Iterator[tuple[Path, ObjectIdentity]]:
+    ) -> Generator[tuple[Path, ObjectIdentity]]:
         staged: Path | None = None
         try:
             digest = hashlib.sha256()
@@ -942,7 +942,7 @@ class AssetStore:
         return self.root / 'state' / 'admission.lock'
 
     @contextmanager
-    def _admission(self) -> Iterator[None]:
+    def _admission(self) -> Generator[None]:
         try:
             with ResourceClaim(self._admission_lock(), timeout=5):
                 yield
@@ -1142,18 +1142,14 @@ class AssetStore:
 
     def _read_model[Model: BaseModel](self, path: Path, model: type[Model]) -> Model:
         try:
-            return model.model_validate_json(path.read_text())
+            return model.model_validate_json(path.read_bytes())
         except FileNotFoundError as error:
             raise AssetCacheError(f'Unknown asset record {path.name}') from error
 
     def _write_new_model(self, path: Path, value: BaseModel) -> None:
         if path.exists():
             raise AssetCacheError(f'Asset record already exists: {path.name}')
-        self._write_model(path, value)
-
-    def _write_model(self, path: Path, value: BaseModel) -> None:
-        with atomic_output(path, sync=True) as temporary:
-            temporary.write_text(value.model_dump_json() + '\n')
+        write_record(path, value)
 
     def _validate_name(self, name: str) -> None:
         if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]*', name):
@@ -1187,7 +1183,9 @@ def _open_file_beneath(root: Path, relative_path: str) -> BinaryIO:
                 )
             )
         file_fd = os.open(
-            parts[-1], os.O_RDONLY | os.O_NOFOLLOW, dir_fd=directory_fds[-1]
+            parts[-1],
+            os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
+            dir_fd=directory_fds[-1],
         )
         if not stat.S_ISREG(os.fstat(file_fd).st_mode):
             raise AssetCacheError(f'Asset is not a regular file: {relative_path}')

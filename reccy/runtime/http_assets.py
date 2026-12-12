@@ -5,7 +5,7 @@ from __future__ import annotations
 import gzip
 import hashlib
 import json
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Generator, Mapping
 from contextlib import ExitStack, contextmanager
 from datetime import UTC, datetime
 from email.message import Message
@@ -48,7 +48,7 @@ def open_https_asset(
     timeout: float,
     headers: Mapping[str, str] | None = None,
     media_kind: MediaKind = MediaKind.other,
-) -> Iterator[BinaryIO]:
+) -> Generator[BinaryIO]:
     """Open expected bytes from this scope or acquire an authorized HTTPS body.
 
     A no-store or Vary:* response is verified in bounded memory for this use but
@@ -142,7 +142,7 @@ def _open_response(
     allow_url: Callable[[str], bool],
     request_headers: dict[str, str],
     timeout: float,
-) -> Iterator[tuple[BinaryIO, int, Message, datetime, datetime]]:
+) -> Generator[tuple[BinaryIO, int, Message, datetime, datetime]]:
     _authorize(url, allow_url)
     opener = build_opener(_NoRedirect())
     current = url

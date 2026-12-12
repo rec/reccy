@@ -12,20 +12,18 @@ MAX_LOG_FILES = 3
 
 
 class RotatingLogStream(TextIOBase):
+    encoding = 'utf-8'
+
     def __init__(self, path: Path) -> None:
         self.path = path
         self.lock = threading.RLock()
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._claim = ResourceClaim(path.with_name(f'.{path.name}.lock')).acquire()
         try:
-            self.file = self.path.open('a')
+            self.file = self.path.open('a', encoding=self.encoding)
         except OSError:
             self._claim.release()
             raise
-
-    @property
-    def encoding(self) -> str:
-        return self.file.encoding
 
     def writable(self) -> bool:
         return True
@@ -66,7 +64,7 @@ class RotatingLogStream(TextIOBase):
             if self.path.exists():
                 self.path.replace(self.path.with_suffix(self.path.suffix + '.1'))
         finally:
-            self.file = self.path.open('a')
+            self.file = self.path.open('a', encoding=self.encoding)
 
 
 def configure(

@@ -87,6 +87,7 @@ class Documentation(BaseModel, frozen=True):
         self._initialize()
         with NamedTemporaryFile(
             mode='w',
+            encoding='utf-8',
             prefix='reccy-docs-',
             suffix='.yml',
             dir=root,
@@ -254,13 +255,16 @@ class Documentation(BaseModel, frozen=True):
             landing.write_text(
                 f'# {settings["site_name"]}\n\n'
                 f'{settings["site_description"]}\n\n'
-                'The API Reference is generated from the Python source code.\n'
+                'The API Reference is generated from the Python source code.\n',
+                encoding='utf-8',
             )
         ignore = root / '.gitignore'
-        text = ignore.read_text() if ignore.exists() else ''
+        text = ignore.read_text(encoding='utf-8') if ignore.exists() else ''
         if '/.cache/reccy-docs/' not in text.splitlines():
             separator = '\n' if text and not text.endswith('\n') else ''
-            ignore.write_text(f'{text}{separator}/.cache/reccy-docs/\n')
+            ignore.write_text(
+                f'{text}{separator}/.cache/reccy-docs/\n', encoding='utf-8'
+            )
 
 
 def _pages_url(result: subprocess.CompletedProcess[str]) -> str:

@@ -25,7 +25,7 @@ def read(path: Path) -> object:
     """Read JSON or TOML data; reject unsupported or missing suffixes."""
     match path.suffix:
         case '.json':
-            return json.loads(path.read_text())
+            return json.loads(path.read_bytes())
         case '.toml':
             with path.open('rb') as file:
                 return tomllib.load(file)
@@ -81,7 +81,7 @@ def write_json_model(
 def write_text_atomically(path: Path, content: str, *, sync: bool = True) -> None:
     """Publish one complete write; concurrent writers use last-replacement-wins."""
     with atomic_output(path, sync=sync) as temporary:
-        temporary.write_text(content)
+        temporary.write_bytes(content.encode())
 
 
 def _without_empty_dicts(value: object) -> object:

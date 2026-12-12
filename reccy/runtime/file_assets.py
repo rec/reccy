@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import BinaryIO
@@ -69,7 +69,7 @@ def open_file_asset(
     trusted_immutable: bool,
     maximum_bytes: int,
     media_kind: MediaKind = MediaKind.other,
-) -> Iterator[BinaryIO]:
+) -> Generator[BinaryIO]:
     """Open trusted bytes in place or a verified snapshot of a mutable file.
 
     The host selects and authorizes ``root`` and supplies its stable source

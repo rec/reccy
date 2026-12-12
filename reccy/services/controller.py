@@ -452,7 +452,7 @@ class ServiceController:
         if not path.exists():
             return None
         try:
-            return self.status_model.model_validate_json(path.read_text())
+            return self.status_model.model_validate_json(path.read_bytes())
         except ValidationError:
             return None
 

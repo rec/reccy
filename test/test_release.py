@@ -1,3 +1,4 @@
+import subprocess
 from pathlib import Path
 from unittest.mock import Mock, call
 
@@ -14,8 +15,24 @@ from reccy.release import ReleaseCommand, bump_cargo_version, checked_paths
 def test_release_preserves_python_and_maturin_publication_order(
     dynamic: bool,
     publish: bool,
+    tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.chdir(tmp_path)
+    dist = tmp_path / 'dist'
+    if dynamic:
+        target = tmp_path / 'existing'
+        target.mkdir()
+        dist.symlink_to(target, target_is_directory=True)
+    else:
+        dist.mkdir()
+    previous = dist / 'previous.whl'
+    previous.write_bytes(b'keep')
+
+    def run(*args: str) -> None:
+        if args[:2] == ('uv', 'build'):
+            (Path(args[-1]) / 'example.whl').touch()
+
     project: dict[str, object] = {'name': 'example', 'requires-python': '>=3.13'}
     if dynamic:
         project['dynamic'] = ['version']
@@ -25,7 +42,7 @@ def test_release_preserves_python_and_maturin_publication_order(
     monkeypatch.setattr(release, 'run_linter', actions.lint)
     monkeypatch.setattr(release, 'run_pyupgrade', actions.upgrade)
     monkeypatch.setattr(release, 'build_project', actions.build)
-    monkeypatch.setattr(release, 'clean_dist', actions.clean_dist)
+    actions.run.side_effect = run
     monkeypatch.setattr(
         release,
         'git_output',
@@ -37,7 +54,7 @@ def test_release_preserves_python_and_maturin_publication_order(
         lambda: {'project': project, 'build-system': {'build-backend': 'maturin'}},
     )
     monkeypatch.setattr(release, 'command_output', Mock(return_value='1.2.3'))
-    monkeypatch.setattr(release, 'command_fails', Mock(return_value=False))
+    monkeypatch.setattr(release, 'tag_exists', Mock(return_value=False))
     monkeypatch.setattr(release, 'bump_cargo_version', actions.bump)
     actions.bump.return_value = '1.2.3'
     monkeypatch.setattr(
@@ -72,13 +89,28 @@ def test_release_preserves_python_and_maturin_publication_order(
             '--generate-notes',
         )
     )
-    cleanup = actions.mock_calls.index(call.clean_dist())
-    assert tag_push < github_release < cleanup
+    assert previous.read_bytes() == b'keep'
+    assert tag_push < github_release
     if publish:
-        assert actions.mock_calls[-2] == call.run('uv', 'build')
-        assert actions.mock_calls[-1] == call.run('uv', 'publish')
+        output = actions.mock_calls[-2].args[-1]
+        assert actions.mock_calls[github_release + 1 :] == [
+            call.run('uv', 'build', '--out-dir', output),
+            call.run('uv', 'publish', str(Path(output) / 'example.whl')),
+        ]
     else:
-        assert actions.mock_calls[-1] == call.clean_dist()
+        assert github_release == len(actions.mock_calls) - 1
+
+
+@pytest.mark.parametrize('remote, missing', [(False, 1), (True, 2)])
+def test_tag_lookup_rejects_query_errors(
+    remote: bool, missing: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    results = [subprocess.CompletedProcess(['git'], i) for i in (0, missing, 128)]
+    monkeypatch.setattr(subprocess, 'run', Mock(side_effect=results))
+    assert release.tag_exists('v1', remote=remote)
+    assert not release.tag_exists('v1', remote=remote)
+    with pytest.raises(subprocess.CalledProcessError):
+        release.tag_exists('v1', remote=remote)
 
 
 def test_documentation_failure_stops_before_release_work(

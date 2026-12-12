@@ -3,11 +3,11 @@ from __future__ import annotations
 import os
 import platform
 import re
-import shutil
 import subprocess
 import sys
 import tomllib
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Annotated, Literal, cast
 
 import tyro
@@ -59,11 +59,9 @@ def release(command: ReleaseCommand) -> int:
     tag = f'v{target_version}'
     repository = git_output('remote', 'get-url', 'origin')
 
-    if command_fails('git', 'rev-parse', '--verify', '--quiet', tag):
+    if tag_exists(tag, remote=False):
         sys.exit(f'tag already exists: {tag}')
-    if command_fails(
-        'git', 'ls-remote', '--exit-code', '--tags', 'origin', f'refs/tags/{tag}'
-    ):
+    if tag_exists(tag, remote=True):
         sys.exit(f'remote tag already exists: {tag}')
 
     ruff_paths, find_paths = checked_paths(project_name)
@@ -111,10 +109,17 @@ def release(command: ReleaseCommand) -> int:
         '--verify-tag',
         '--generate-notes',
     )
-    clean_dist()
     if command.publish:
-        run('uv', 'build')
-        run('uv', 'publish')
+        with TemporaryDirectory(prefix='reccy-release-') as output:
+            run('uv', 'build', '--out-dir', output)
+            artifacts = sorted(
+                str(p)
+                for p in Path(output).iterdir()
+                if p.name.endswith(('.whl', '.tar.gz'))
+            )
+            if not artifacts:
+                sys.exit('uv build produced no release artifacts')
+            run('uv', 'publish', *artifacts)
     return 0
 
 
@@ -125,7 +130,7 @@ def read_pyproject() -> dict[str, object]:
 
 def bump_cargo_version(part: str, dry_run: bool = False) -> str:
     path = Path('Cargo.toml')
-    text = path.read_text()
+    text = path.read_text(encoding='utf-8')
     package = re.search(r'(?ms)^\[package\][ \t]*\n(.*?)(?=^\[|\Z)', text)
     if package is None:
         raise SystemExit('Cargo.toml does not contain a [package] table')
@@ -142,7 +147,7 @@ def bump_cargo_version(part: str, dry_run: bool = False) -> str:
     if not dry_run:
         start = package.start(1) + version.start(1)
         end = package.start(1) + version.end(3)
-        path.write_text(text[:start] + result + text[end:])
+        path.write_text(text[:start] + result + text[end:], encoding='utf-8')
     return result
 
 
@@ -206,17 +211,6 @@ def run_pyupgrade(find_paths: list[str], python_version: str) -> None:
     files = [str(p) for root in find_paths for p in Path(root).rglob('*.py')]
     if files:
         run_linter('uv', 'run', 'pyupgrade', f'--py{python_version}-plus', *files)
-
-
-def clean_dist() -> None:
-    dist = Path('dist')
-    if not dist.is_dir():
-        return
-    for path in dist.iterdir():
-        if path.is_dir() and not path.is_symlink():
-            shutil.rmtree(path)
-        else:
-            path.unlink()
 
 
 def build_project(project_name: str, app_name: str, dependencies: set[str]) -> None:
@@ -325,9 +319,19 @@ def command_output(*args: str) -> str:
     return result.stdout.strip()
 
 
-def command_fails(*args: str) -> bool:
-    res = subprocess.run(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    return res.returncode == 0
+def tag_exists(tag: str, *, remote: bool) -> bool:
+    ref = f'refs/tags/{tag}'
+    if remote:
+        args = ['git', 'ls-remote', '--exit-code', '--tags', 'origin', ref]
+        missing = 2
+    else:
+        args = ['git', 'show-ref', '--verify', '--quiet', ref]
+        missing = 1
+    result = subprocess.run(args, stdout=subprocess.DEVNULL)
+    if result.returncode == missing:
+        return False
+    result.check_returncode()
+    return True
 
 
 def run(*args: str) -> None:

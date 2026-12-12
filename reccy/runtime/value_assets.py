@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import re
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from typing import BinaryIO
@@ -22,7 +22,7 @@ from .assets import (
     SourceKind,
 )
 from .claims import ResourceClaim
-from .files import atomic_output
+from .files import write_record
 
 
 class AssetValueConflict(AssetCacheError):
@@ -47,7 +47,7 @@ def open_deterministic_asset(
     *,
     maximum_bytes: int,
     media_kind: MediaKind = MediaKind.other,
-) -> Iterator[tuple[AssetEntry, BinaryIO]]:
+) -> Generator[tuple[AssetEntry, BinaryIO]]:
     """Reuse a verified value or produce and remember its first byte identity.
 
     The host asserts determinism and supplies a key containing every effective
@@ -154,13 +154,11 @@ def _retained_entry(store: AssetStore, record: ValueRecord | None) -> AssetEntry
 
 def _read_record(path: Path) -> ValueRecord | None:
     try:
-        return ValueRecord.model_validate_json(path.read_text())
+        return ValueRecord.model_validate_json(path.read_bytes())
     except FileNotFoundError:
         return None
 
 
 def _write_record(store: AssetStore, path: Path, record: ValueRecord) -> None:
     with ResourceClaim(store.root / 'state' / 'metadata.lock', timeout=5):
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with atomic_output(path, sync=True) as temporary:
-            temporary.write_text(record.model_dump_json() + '\n')
+        write_record(path, record)

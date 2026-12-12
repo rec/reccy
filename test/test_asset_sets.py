@@ -1,3 +1,4 @@
+import os
 from collections.abc import Iterator
 from contextlib import contextmanager
 from io import BytesIO
@@ -72,6 +73,58 @@ def test_manifest_rejects_unsafe_or_conflicting_paths(names: list[str]) -> None:
     identity = asset_sets.stream_identity(BytesIO(b'test'))
     with pytest.raises(ValueError):
         asset_sets.PackageManifest(files=dict.fromkeys(names, identity))
+
+
+def test_mutated_manifest_cannot_write_outside_staging(tmp_path: Path) -> None:
+    manifest = asset_sets.PackageManifest()
+    stream = BytesIO(b'body')
+    manifest.files['../escape'] = asset_sets.stream_identity(stream)
+    with pytest.raises(ValueError, match='relative'):
+        asset_sets.write_package(tmp_path / 'stage', {'../escape': stream}, manifest)
+    assert not list(tmp_path.iterdir())
+
+
+def test_package_checks_one_member_at_a_time(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    identity = asset_sets.stream_identity(BytesIO(b'body'))
+    manifest = asset_sets.PackageManifest(
+        files=dict.fromkeys(['a', 'b', 'c'], identity)
+    )
+    opened: list[BinaryIO] = []
+
+    @contextmanager
+    def open_member(*args: object, **kwargs: object) -> Iterator[BinaryIO]:
+        assert all(f.closed for f in opened)
+        with BytesIO(b'body') as stream:
+            opened.append(stream)
+            yield stream
+
+    monkeypatch.setattr(asset_sets, 'open_verified_file', open_member)
+    asset_sets.verify_package(tmp_path, manifest)
+    assert len(opened) == 3
+
+
+@pytest.mark.skipif(not hasattr(os, 'mkfifo'), reason='POSIX FIFOs only')
+def test_fifo_member_is_rejected_without_waiting_for_a_writer(tmp_path: Path) -> None:
+    import signal
+
+    def expired(signum: int, frame: object) -> None:
+        pytest.fail('FIFO open blocked')
+
+    os.mkfifo(tmp_path / 'fifo')
+    identity = asset_sets.stream_identity(BytesIO())
+    previous = signal.signal(signal.SIGALRM, expired)
+    signal.alarm(3)
+    try:
+        with pytest.raises(assets.AssetCacheError, match='regular file'):
+            with assets.open_verified_file(
+                tmp_path, 'fifo', identity, trusted_immutable=True
+            ):
+                pytest.fail('FIFO opened')
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, previous)
 
 
 def test_package_is_verified_and_existing_destination_preserved(tmp_path: Path) -> None:

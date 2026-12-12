@@ -4,7 +4,7 @@ import ctypes
 import hashlib
 import os
 import sys
-from collections.abc import Iterator, Mapping
+from collections.abc import Generator, Mapping
 from contextlib import AbstractContextManager, ExitStack, contextmanager
 from pathlib import Path, PureWindowsPath
 from tempfile import TemporaryDirectory
@@ -68,7 +68,7 @@ class PreparedAssets:
 @contextmanager
 def prepare_assets(
     requests: Mapping[str, AbstractContextManager[BinaryIO]],
-) -> Iterator[PreparedAssets]:
+) -> Generator[PreparedAssets]:
     """Open every authorized request before yielding, keeping all leases alive.
 
     Hosts construct acquisition contexts and implement policy, offline selection,
@@ -105,13 +105,15 @@ def stream_identity(stream: BinaryIO) -> ObjectIdentity:
 
 def verify_package(root: Path, manifest: PackageManifest) -> None:
     """Verify all declared members beneath a host-controlled immutable root."""
-    with prepare_assets(
-        {
-            n: open_verified_file(root, n, i, trusted_immutable=True)
-            for n, i in manifest.files.items()
-        }
-    ):
-        pass
+    failures: list[AssetFailure] = []
+    for name, identity in manifest.files.items():
+        try:
+            with open_verified_file(root, name, identity, trusted_immutable=True):
+                pass
+        except (OSError, ValueError, AssetCacheError) as error:
+            failures.append(AssetFailure(label=name, error=type(error).__name__))
+    if failures:
+        raise AssetPreparationError(failures)
 
 
 def write_package(
@@ -122,6 +124,7 @@ def write_package(
     The caller owns staging and publication. Existing files are never overwritten.
     Streams remain caller-owned and are rewound before and after copying.
     """
+    manifest = PackageManifest(files=manifest.files)
     if set(streams) != set(manifest.files):
         raise ValueError('Package streams do not match manifest paths')
     if root.is_symlink():
@@ -136,17 +139,20 @@ def write_package(
         target.parent.mkdir(parents=True, exist_ok=True)
         source = streams[name]
         source.seek(0)
-        with target.open('xb') as destination:
-            remaining = identity.length
-            while block := source.read(min(1024 * 1024, remaining + 1)):
-                if len(block) > remaining:
-                    raise AssetIdentityMismatch(f'Package bytes grew: {name}')
-                destination.write(block)
-                remaining -= len(block)
-        source.seek(0)
-        with target.open('rb') as destination:
-            if stream_identity(destination) != identity:
-                raise AssetIdentityMismatch(f'Package bytes changed: {name}')
+        try:
+            with target.open('xb') as destination:
+                remaining = identity.length
+                digest = hashlib.sha256()
+                while block := source.read(min(1024 * 1024, remaining + 1)):
+                    if len(block) > remaining:
+                        raise AssetIdentityMismatch(f'Package bytes grew: {name}')
+                    destination.write(block)
+                    digest.update(block)
+                    remaining -= len(block)
+                if remaining or digest.hexdigest() != identity.sha256:
+                    raise AssetIdentityMismatch(f'Package bytes changed: {name}')
+        finally:
+            source.seek(0)
     verify_package(root, manifest)
 
 
