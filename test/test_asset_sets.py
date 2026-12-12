@@ -181,3 +181,35 @@ def test_package_allows_host_selected_root_beneath_symlinked_parent(
     )
     asset_sets.export_package(alias / 'package', {'sample': source}, manifest)
     assert (real / 'package/sample').read_bytes() == b'package'
+
+
+def test_package_checks_distinguish_missing_and_unreadable_members(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from reccy.checks import Outcome
+
+    identity = asset_sets.stream_identity(BytesIO(b'ok'))
+    manifest = asset_sets.PackageManifest(
+        files={k: identity for k in ['valid', 'changed', 'missing']}
+    )
+    (tmp_path / 'valid').write_bytes(b'ok')
+    (tmp_path / 'changed').write_bytes(b'no')
+    results = list(asset_sets.package_results(tmp_path, manifest))
+    assert [r.outcome for r in results] == [
+        Outcome.passed,
+        Outcome.failed,
+        Outcome.failed,
+    ]
+    assert results[1].detail == 'AssetCorruptionError'
+
+    def denied(*args: object, **kwargs: object) -> None:
+        raise PermissionError('unreadable')
+
+    monkeypatch.setattr(asset_sets, 'open_verified_file', denied)
+    assert all(
+        r.outcome == Outcome.unknown
+        for r in asset_sets.package_results(tmp_path, manifest)
+    )
+    with pytest.raises(asset_sets.AssetPreparationError) as caught:
+        asset_sets.verify_package(tmp_path, manifest)
+    assert [f.label for f in caught.value.failures] == list(manifest.files)

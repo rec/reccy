@@ -12,6 +12,7 @@ from typing import BinaryIO
 
 from pydantic import BaseModel, Field, field_validator
 
+from ..checks import Outcome, Result
 from .assets import (
     AssetCacheError,
     AssetIdentityMismatch,
@@ -105,15 +106,33 @@ def stream_identity(stream: BinaryIO) -> ObjectIdentity:
 
 def verify_package(root: Path, manifest: PackageManifest) -> None:
     """Verify all declared members beneath a host-controlled immutable root."""
-    failures: list[AssetFailure] = []
+    failures = [
+        AssetFailure(label=r.key, error=r.detail)
+        for r in package_results(root, manifest)
+        if r.outcome != Outcome.passed
+    ]
+    if failures:
+        raise AssetPreparationError(failures)
+
+
+def package_results(root: Path, manifest: PackageManifest) -> Generator[Result]:
+    """Check declared members in order, reading each immutable file once."""
     for name, identity in manifest.files.items():
         try:
             with open_verified_file(root, name, identity, trusted_immutable=True):
                 pass
         except (OSError, ValueError, AssetCacheError) as error:
-            failures.append(AssetFailure(label=name, error=type(error).__name__))
-    if failures:
-        raise AssetPreparationError(failures)
+            outcome = (
+                Outcome.unknown
+                if isinstance(error, OSError)
+                and not isinstance(error, FileNotFoundError)
+                else Outcome.failed
+            )
+            yield Result(key=name, outcome=outcome, detail=type(error).__name__)
+        else:
+            yield Result(
+                key=name, outcome=Outcome.passed, detail='Verified length and SHA-256'
+            )
 
 
 def write_package(
