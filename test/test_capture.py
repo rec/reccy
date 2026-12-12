@@ -2,12 +2,34 @@ import multiprocessing
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
+from enum import StrEnum
 from multiprocessing.connection import Connection
 from pathlib import Path
 
 import pytest
 
 from reccy.runtime import assets, capture
+from reccy.services.models import Platform
+
+
+@pytest.mark.parametrize(
+    'enum_type',
+    [
+        assets.AssetCategory,
+        assets.SourceKind,
+        assets.MediaKind,
+        assets.RetentionSince,
+        assets.RecoveryKind,
+        capture.CaptureTermination,
+        capture.CaptureOverflowPolicy,
+        capture.CaptureGapReason,
+        capture.CaptureRecordKind,
+        Platform,
+    ],
+)
+def test_serialized_enum_names_are_preserved(enum_type: type[StrEnum]) -> None:
+    for member in enum_type:
+        assert member.value == member.name == f'{member}'
 
 
 def capture_store(tmp_path: Path) -> capture.CaptureStore:

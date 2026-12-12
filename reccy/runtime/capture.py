@@ -7,7 +7,7 @@ from collections import deque
 from collections.abc import Buffer, Callable, Generator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
-from enum import auto
+from enum import StrEnum, auto
 from pathlib import Path
 from threading import Lock, RLock
 from time import monotonic
@@ -15,7 +15,6 @@ from uuid import uuid4
 from weakref import finalize
 
 from pydantic import BaseModel, Field, model_validator
-from strenum import StrEnum
 
 from .assets import (
     AssetCategory,

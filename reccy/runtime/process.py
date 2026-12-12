@@ -6,6 +6,8 @@ import threading
 from collections import deque
 from collections.abc import Callable, Sequence
 
+from .subprocess import run
+
 OUTPUT_CHUNK_SIZE = 4096
 
 
@@ -82,15 +84,9 @@ def capture_stderr(
 
 def run_silent(
     command: Sequence[str], *, text: bool = False, timeout: float | None = None
-) -> subprocess.CompletedProcess[object]:
+) -> subprocess.CompletedProcess[str] | subprocess.CompletedProcess[bytes]:
     try:
-        return subprocess.run(
-            command,
-            check=True,
-            text=text,
-            capture_output=True,
-            timeout=timeout,
-        )
+        return run(command, text=text, timeout=timeout)
     except subprocess.CalledProcessError as error:
         report_failed_command(command, error.stdout, error.stderr)
         raise

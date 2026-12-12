@@ -1,11 +1,10 @@
 import keyword
 import re
-from enum import auto
+from enum import StrEnum, auto
 from pathlib import Path
 from typing import Annotated, Literal
 
 from pydantic import AfterValidator, BaseModel, Field, field_validator
-from strenum import StrEnum
 
 from ..configuration import validators
 

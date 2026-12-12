@@ -18,14 +18,13 @@ import sys
 from collections.abc import Generator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
-from enum import auto
+from enum import StrEnum, auto
 from pathlib import Path, PureWindowsPath
 from tempfile import NamedTemporaryFile
 from typing import IO, BinaryIO, Protocol
 from uuid import uuid4
 
 from pydantic import BaseModel, Field, field_validator, model_validator
-from strenum import StrEnum
 
 from ..configuration.validators import validate_json
 from .claims import ResourceClaim, ResourceClaimConflict
