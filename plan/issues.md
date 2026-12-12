@@ -1,8 +1,57 @@
 # reccy review
 
-Static review of `f6c94ed`, 12 December 2026. Locations are relative to
-`reccy/` unless they name a guide, test or repository file. The examples below
-are proposed regression cases. No services, releases or fault injections were run.
+## Resolution record
+
+All 34 findings from 12 December 2026 are resolved. The original findings
+below refer to `f6c94ed`. Their file locations and proposed fixes describe
+the starting point. Use this table for the implemented behavior.
+
+| Item | Resolution and verification | Commit |
+|---|---|---|
+| 1 | Publish only artifacts from a fresh build directory. Release tests preserve old files in real and symlinked dist directories. | `19aeda3` |
+| 2 | Revalidate a private manifest copy before writing. A mutated mapping fails before creating files. | `19aeda3` |
+| 3 | Block restart after shutdown timeout until the existing server closes. The lifecycle test retries close. | `a631427` |
+| 4 | Open POSIX members nonblocking. A deadline guards the FIFO regression. | `19aeda3` |
+| 5 | Capture pins record session ownership. Recovery checks live writer claims and surviving records. A terminated writer test preserves active, salvaged and user pins. Legacy pins lacking ownership remain protected. | `c417ddd` |
+| 6 | Hold a per-endpoint claim through listener shutdown. A competing start during bind cannot displace the first server. | `a631427` |
+| 7 | **Policy retained.** A failed manual conversion leaves the disabled service off. The existing reload-failure test enforces this. README explains manual restart and restoring autostart. | `a631427` |
+| 8 | **Protocol retained.** Startup confirms local send only. The event guide explains snapshot reconciliation after connection and periodically thereafter. | `a631427` |
+| 9 | Hand off connected transports under the close lock. The late-connect test observes peer EOF. | `a631427` |
+| 10 | Apply the 1 MiB IPC frame bound to replies and events. Tests cover oversized unterminated socket data and pipe frames. | `a631427` |
+| 11 | Report accept errors and delay further attempts. A failing backend test checks throttling. | `a631427` |
+| 12 | Release the write lock even after timer startup failure. The following write succeeds in the regression. | `a631427` |
+| 13 | Coalesce adjacent gaps and copy reserved spans outside the producer lock. A thousand consecutive overflows yield a single gap. | `c417ddd` |
+| 14 | Use a one-element deque and close on all worker exits. Tests cover None and a writer raising ValueError. | `ec6eb7b` |
+| 15 | Use shared admission claims and short staging checks. A local import completes during a blocked read without overspending. Windows shared claims use LockFileEx. | `c417ddd` |
+| 16 | Verify members sequentially and hash source bytes while copying. The test checks that each prior stream is closed. | `19aeda3` |
+| 17 | Offline lookup can reuse an ordinary fresh response. Tests isolate credentials and reject Cache-Control-varying responses. | `30c573f` |
+| 18 | Enforce decoded limits on fresh, revalidated and immutable cache hits. | `30c573f`, `e1a10d9` |
+| 19 | Remove access records and only the HTTP mapping that still names a collected entry. The newer version survives the test. | `30c573f` |
+| 20 | Compare nested JSON types explicitly. Codec tests distinguish integer, boolean and float. | `ec6eb7b` |
+| 21 | Use UTF-8 for persisted settings, records, logs and documentation. Settings tests check accented and Japanese text in JSON and TOML. | `19aeda3` |
+| 22 | Emit input aliases and validate parsed TOML before replacement. Tests cover nested aliases and an excluded required field. | `ec6eb7b` |
+| 23 | Save the interpreter in the task definition and use it in PowerShell. Tests use a separate executable path containing spaces. | `a631427` |
+| 24 | Publish running status after binding. A failed bind preserves an existing snapshot. | `a631427` |
+| 25 | Explicit tag queries distinguish present, absent and failed lookups. Tests exercise all three for each command. | `19aeda3` |
+| 26 | Resolve Pages from origin's push URL, claim the checkout through push and recheck clean sources. Tests cover forks, edits and overlapping builds. | `8589613` |
+| 27 | Check Git ignore coverage and refuse dirty release setup before publication. A real temporary repository covers a parent ignore rule. | `8589613` |
+| 28 | Require article headings for index exemptions and report page errors through the CLI. Verified the complete local site with Zensical below 0.1 after 0.1.5 omitted guides. | `8589613` |
+| 29 | Use deque eviction and set membership while preserving candidate order. Existing seeded, zero-gap and maximum-gap tests pass. | `ec6eb7b` |
+| 30 | Cache the byte total under the metadata claim and invalidate before object changes. Two store instances perform one scan for five admissions and recount after collection. | `c417ddd` |
+| 31 | Share atomic JSON writes, HTTP request validation, fingerprint inputs, decoding and bounded transient reads. Both adapter suites pass. | `19aeda3`, `30c573f` |
+| 32 | Use standard StrEnum and verify all ten enum families. Share process execution and retain public names used by showCo, streamO and recs. | `f9717fd` |
+| 33 | Correct README shutdown, timeout, service return and manual startup instructions. | `a631427` |
+| 34 | Remove rollout assignments, link sample tests, explain acquisition choices and document partial release recovery. | `19aeda3`, `a631427`, `c417ddd` |
+
+Verification on macOS with CPython 3.13.12 covered 672 passing tests, Ruff,
+ty, pyupgrade, whitespace checks and a local documentation build. The Windows
+claim module also passed a Windows-targeted ty check. Native Windows and Linux
+execution, real service registration, Pages publication and package releases
+were outside the local verification run.
+
+## Original findings
+
+Locations are relative to `reccy/` unless they name a guide, test or repository file.
 
 ## Address first
 
