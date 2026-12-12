@@ -12,6 +12,7 @@ from pathlib import Path
 from threading import Lock, RLock
 from time import monotonic
 from uuid import uuid4
+from weakref import finalize
 
 from pydantic import BaseModel, Field, model_validator
 from strenum import StrEnum
@@ -649,6 +650,10 @@ class CaptureSession:
         self._closed = False
         self._lock = Lock()
         self._drain_lock = RLock()
+        self._writer = ResourceClaim(
+            store.root / 'state' / 'capture-writers' / f'{self.id}.lock'
+        )
+        self._release_writer: finalize | None = None
 
     def queue_fragment(self, borrowed: Buffer, *, frame_count: int) -> bool:
         """Copy borrowed storage into the bounded queue without filesystem I/O."""
@@ -681,6 +686,12 @@ class CaptureSession:
                 if self.spec.overflow is CaptureOverflowPolicy.fail:
                     raise CaptureQueueOverflow('capture queue is full')
                 self._observed_frames += frame_count
+                if self._gaps:
+                    last = self._gaps[-1]
+                    if last.native_start + last.frame_count == start:
+                        start = last.native_start
+                        frame_count += last.frame_count
+                        self._gaps.pop()
                 self._gaps.append(
                     CaptureGap(
                         native_start=start,
@@ -716,6 +727,10 @@ class CaptureSession:
         """Persist queued copies outside the producer callback."""
         with self._drain_lock:
             self._take_queue()
+            if self._pending and self._release_writer is None:
+                with ResourceClaim(self.store._metadata_lock(), timeout=5):
+                    self._writer.acquire()
+                    self._release_writer = finalize(self, self._writer.release)
             entries: list[AssetEntry] = []
             while self._pending:
                 payload, item = self._pending[0]
@@ -725,7 +740,7 @@ class CaptureSession:
                     category=AssetCategory.acquired,
                     source_kind=self.spec.source_kind,
                     media_kind=self.spec.media_kind,
-                    pin=True,
+                    capture_id=self.id,
                 )
                 self._fragments.append(
                     CaptureFragment(
@@ -763,7 +778,7 @@ class CaptureSession:
             self.drain()
             manifest = self._manifest(termination)
             self.store._publish(manifest)
-            self._closed = True
+            self._complete()
             return manifest
 
     def abort(self, reason: str) -> CaptureRecovery:
@@ -774,7 +789,7 @@ class CaptureSession:
             self.drain()
             recovery = self._recovery(reason)
             self.store._record_recovery(recovery)
-            self._closed = True
+            self._complete()
             return recovery
 
     def salvage(self, reason: str) -> CaptureManifest:
@@ -786,21 +801,32 @@ class CaptureSession:
             recovery = self._recovery(reason)
             manifest = self._manifest(CaptureTermination.salvaged_failure)
             self.store._salvage_publish(recovery, manifest)
-            self._closed = True
+            self._complete()
             return manifest
+
+    def _complete(self) -> None:
+        self._closed = True
+        if self._release_writer is not None:
+            with ResourceClaim(self.store._metadata_lock(), timeout=5):
+                self._release_writer()
+                self._writer.path.unlink(missing_ok=True)
 
     def _take_queue(self) -> None:
         with self._lock:
-            while self._queued:
+            count = len(self._queued)
+        for _ in range(count):
+            # The producer cannot reuse this span until queued_bytes decreases.
+            with self._lock:
                 item = self._queued[0]
-                first = min(item.length, len(self._buffer) - item.offset)
-                payload = bytes(self._buffer[item.offset : item.offset + first])
-                if item.length > first:
-                    payload += bytes(self._buffer[: item.length - first])
+            first = min(item.length, len(self._buffer) - item.offset)
+            payload = bytes(self._buffer[item.offset : item.offset + first])
+            if item.length > first:
+                payload += bytes(self._buffer[: item.length - first])
+            with self._lock:
                 self._pending.append((payload, item))
                 self._pending_bytes += len(payload)
                 self._queued.popleft()
-            self._queued_bytes = 0
+                self._queued_bytes -= item.length
 
     def _duration_reached(self) -> bool:
         return self.spec.duration_limit is not None and (

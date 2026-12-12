@@ -1,6 +1,8 @@
+import multiprocessing
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
+from multiprocessing.connection import Connection
 from pathlib import Path
 
 import pytest
@@ -52,16 +54,61 @@ def test_queue_overflow_records_an_explicit_gap(tmp_path: Path) -> None:
         )
     )
     assert session.queue_fragment(b'abcd', frame_count=4)
-    assert not session.queue_fragment(b'ef', frame_count=2)
+    for _ in range(1000):
+        assert not session.queue_fragment(b'ef', frame_count=2)
     manifest = session.finish(capture.CaptureTermination.clean_stop)
-    assert manifest.observed_frames == 6
+    assert manifest.observed_frames == 2004
     assert manifest.gaps == [
         capture.CaptureGap(
             native_start=4,
-            frame_count=2,
+            frame_count=2000,
             reason=capture.CaptureGapReason.queue_overflow,
         )
     ]
+
+
+def hold_capture(root: Path, channel: Connection) -> None:
+    session = capture_store(root).start(capture_spec())
+    session.queue_fragment(b'data', frame_count=4)
+    channel.send(session.drain()[0].id)
+    channel.recv()
+
+
+def test_recovery_releases_only_abandoned_capture_pins(tmp_path: Path) -> None:
+    store = capture_store(tmp_path)
+    session = store.start(capture_spec())
+    session.queue_fragment(b'live', frame_count=4)
+    live = session.drain()[0]
+    saved = store.assets.import_bytes(
+        b'saved',
+        source_key=capture_spec().source_key,
+        category=assets.AssetCategory.acquired,
+        source_kind=assets.SourceKind.local_file,
+        pin=True,
+    )
+    context = multiprocessing.get_context('spawn')
+    local, remote = context.Pipe()
+    writer = context.Process(target=hold_capture, args=(tmp_path, remote))
+    with local, remote:
+        writer.start()
+        try:
+            assert local.poll(10)
+            orphan = local.recv()
+            assert store.assets.plan_recovery() == []
+        finally:
+            writer.terminate()
+            writer.join(5)
+        assert not writer.is_alive()
+    assert {i.kind for i in store.assets.recover()} == {
+        assets.RecoveryKind.capture_writer,
+        assets.RecoveryKind.abandoned_capture_pin,
+    }
+    assert store.assets.collect([]) == [orphan]
+    assert store.assets.entry(saved.id) == saved
+    manifest = session.salvage('interrupted')
+    assert manifest.fragments[0].entry_id == live.id
+    assert store.assets.recover() == []
+    assert store.assets.collect([]) == []
 
 
 def test_queue_overflow_can_fail_instead_of_dropping(tmp_path: Path) -> None:

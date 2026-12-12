@@ -1,8 +1,5 @@
 # Shared infrastructure features
 
-Consumer migrations are deferred. Implementations and tests here change only
-Reccy; no claim is made that sibling projects have adopted these APIs.
-
 ## Verified finite asset store
 
 `reccy.runtime.assets.AssetStore` is a private, host-owned filesystem store for
@@ -143,14 +140,13 @@ the mapping and reports `AssetValueConflict`; a later call cannot silently
 replace it. The host must construct the key from all effective inputs, versions,
 and output settings, and encode the provider's result to bytes.
 An optional `AssetCapacity` bounds distinct stored-object bytes, total staging
-bytes, and the minimum free-space margin for admissions. Imports using a
-capacity serialize across cooperating processes and check staging growth before
-each write; an exceeded limit or `ENOSPC` raises `AssetInsufficientSpace`.
+bytes, and the minimum free-space margin for admissions. Streams can read
+concurrently. Writers check staging growth together before each write.
+An exceeded limit or `ENOSPC` raises `AssetInsufficientSpace`.
 Every process sharing a scope must use the same capacity. Automatic pressure
 collection, Git transport quotas, and capture-recovery reservations remain
 separate work.
-All imports now take the admission claim, including stores without a capacity
-limit, so recovery cannot mistake an active staging writer for abandoned work.
+Wait for active imports and readers to finish before running recovery.
 `AssetStore.plan_recovery()` lists abandoned staging files, unreferenced objects,
 and stale asset or capture leases with their byte sizes. `recover()` rechecks
 under the admission, reader, and metadata claims before discarding them. Both
@@ -182,9 +178,12 @@ Abort writes incomplete recovery evidence without publishing a capture.
 `salvage()` is deliberately separate: it publishes only verified fragments,
 retains the failure reason in recovery evidence, and marks the manifest
 `salvaged_failure` rather than claiming the requested extent completed. Fragment
-entries are pinned as they are drained so a writer interruption cannot leave a
-published manifest pointing to collected bytes. Hosts remain responsible for
-encoding media and for exporting these generic native spans as Ufor recording
+entries are pinned as they are drained. After an interrupted capture, inspect
+`AssetStore.plan_recovery()`, run `AssetStore.recover()` to release abandoned
+fragment pins, then call `AssetStore.collect()` with your retention rules.
+Live sessions, completed records and independent user pins remain protected.
+Older pins without capture ownership require manual review. Hosts are responsible for
+encoding media and for exporting these generic native spans as uFor recording
 fragments and gaps.
 
 `CaptureStore.plan_collection()` explains eligible completed capture and recovery
@@ -219,10 +218,6 @@ before replacement; it does not fsync the directory or promise full power-loss
 durability. Existing text/JSON settings writers still default to syncing.
 This is neither a resource lock nor a multi-file transaction. Callers own content
 validation and any special permission policy.
-
-Tuney migration: replace the local `app.file_output.atomic_output` implementation
-and its imports with this function. Streamo migration: use it inside image/cursor
-publication, retaining image validation. Neither migration is implemented here.
 
 ## Sample TOML configurations
 
@@ -271,12 +266,6 @@ through non-model values raise ValueError. Pydantic validation errors propagate.
 The function inherits the unit-dump restrictions on custom serializers/RootModel;
 revalidation explicitly uses field names, including for aliased models.
 
-Recs migration: retain the mutable-address allowlist and split the supported
-address into components before calling this helper. Tuney migration: use the
-returned model for a single-field edit, retaining undo, cache invalidation,
-hardware side effects and UI refresh in Tuney. Preset merging is not implemented
-by this function. Consumer adoption remains deferred.
-
 ## Event connection completion
 
 `rpc.EventClient.wait_closed(timeout)` returns whether the transport has closed.
@@ -319,8 +308,8 @@ finite, nonnegative number of seconds for normal contention, then raises
 `ResourceClaimConflict`. Asset and capture metadata operations use a five-second
 timeout; ordinary instance claims remain nonblocking unless callers opt in.
 
-POSIX uses flock; Windows locks byte zero with msvcrt's nonblocking lock. Closing
-the descriptor releases it; process exit also releases it. Keep the object alive
+Use `shared=True` for simultaneous readers. An exclusive writer must wait
+for all of them to release their claims. Keep the object alive
 and explicitly release it. Do not fork while holding claims: inherited descriptors
 may retain locks. Methods on one claim object require caller serialization.
 
@@ -331,13 +320,6 @@ Release cannot remove or unlock a replacement file, but cannot stop another
 process replacing the path either. Use an application-owned directory; this is
 cooperative ownership, not protection against hostile filesystem changes or a
 distributed lock. It does not lock the separate settings/output file itself.
-
-Tuney migration: replace its PID-marker instance claim, retaining GUI messages.
-Recs migration: use a dedicated stable lock path for settings ownership, retaining
-instance discovery separately. Stop old consumers before migration: PID-file
-claims and OS locks do not coordinate. Migrations are deferred. Tests exercise
-separate-process contention, exit/crash release, contents preservation and errors
-on macOS; native Windows validation remains outstanding.
 
 ## Retry scheduling
 
@@ -363,14 +345,6 @@ attempts but does not interrupt an active operation or wake a caller-owned wait.
 Consumers using a stop event should use its interruptible wait, then cancel the
 schedule when signalled. No sleeping, threads, exception handling or implicit
 retries are performed by this API. Operations still need their own timeouts.
-
-Lyte migration: use the schedule inside its synchronous retry loop, keeping
-exception selection, logging and stop-event waiting. Explicitly choose a delay cap
-when migrating its formerly uncapped backoff. Streamo migration: call
-`begin_attempt()` from update loops, use failed/reset for recovery, and retain
-device/process ownership locally. Use separate schedules for distinct recovery
-policies. Do not migrate hardware safety decisions into Reccy. Neither consumer
-migration is implemented here.
 
 ## Asset sets and finite packages
 

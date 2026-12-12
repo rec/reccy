@@ -11,7 +11,9 @@ from types import TracebackType
 from typing import Self
 
 if sys.platform == 'win32':
+    import ctypes
     import msvcrt
+    from ctypes import wintypes
 else:
     import fcntl
 
@@ -46,10 +48,7 @@ class ResourceClaim:
             while True:
                 try:
                     if sys.platform == 'win32':
-                        # Locking beyond EOF is supported without writing data.
-                        os.lseek(descriptor, 0, os.SEEK_SET)
-                        mode = msvcrt.LK_NBRLCK if self.shared else msvcrt.LK_NBLCK
-                        msvcrt.locking(descriptor, mode, 1)
+                        _lock_windows(descriptor, self.shared)
                     else:
                         mode = fcntl.LOCK_SH if self.shared else fcntl.LOCK_EX
                         fcntl.flock(descriptor, mode | fcntl.LOCK_NB)
@@ -80,8 +79,11 @@ class ResourceClaim:
         if descriptor is not None:
             try:
                 if sys.platform == 'win32':
-                    os.lseek(descriptor, 0, os.SEEK_SET)
-                    msvcrt.locking(descriptor, msvcrt.LK_UNLCK, 1)
+                    handle = msvcrt.get_osfhandle(descriptor)
+                    if not _kernel.UnlockFileEx(
+                        handle, 0, 1, 0, ctypes.byref(_Overlapped())
+                    ):
+                        raise ctypes.WinError(ctypes.get_last_error())
             finally:
                 os.close(descriptor)
 
@@ -95,3 +97,46 @@ class ResourceClaim:
         traceback: TracebackType | None,
     ) -> None:
         self.release()
+
+
+if sys.platform == 'win32':
+    # The CRT's LK_NBRLCK is exclusive too. LockFileEx supports shared readers.
+    class _Overlapped(ctypes.Structure):
+        _fields_ = [
+            ('internal', ctypes.c_size_t),
+            ('internal_high', ctypes.c_size_t),
+            ('offset', wintypes.DWORD),
+            ('offset_high', wintypes.DWORD),
+            ('event', wintypes.HANDLE),
+        ]
+
+    def _lock_windows(descriptor: int, shared: bool) -> None:
+        handle = msvcrt.get_osfhandle(descriptor)
+        flags = _FAIL_IMMEDIATELY if shared else _FAIL_IMMEDIATELY | _EXCLUSIVE_LOCK
+        if not _kernel.LockFileEx(handle, flags, 0, 1, 0, ctypes.byref(_Overlapped())):
+            code = ctypes.get_last_error()
+            if code == _LOCK_VIOLATION:
+                raise BlockingIOError(errno.EAGAIN, 'Resource is already claimed')
+            raise ctypes.WinError(code)
+
+    _FAIL_IMMEDIATELY = 1
+    _EXCLUSIVE_LOCK = 2
+    _LOCK_VIOLATION = 33
+    _kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+    _kernel.LockFileEx.argtypes = [
+        wintypes.HANDLE,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        ctypes.POINTER(_Overlapped),
+    ]
+    _kernel.LockFileEx.restype = wintypes.BOOL
+    _kernel.UnlockFileEx.argtypes = [
+        wintypes.HANDLE,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        ctypes.POINTER(_Overlapped),
+    ]
+    _kernel.UnlockFileEx.restype = wintypes.BOOL

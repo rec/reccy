@@ -1,5 +1,6 @@
 import hashlib
 import multiprocessing
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from io import BytesIO
@@ -877,7 +878,7 @@ def test_capacity_admission_tolerates_disappearing_staging_file(
         assert file.read() == b'new'
 
 
-def test_capacity_serializes_competing_imports(tmp_path: Path) -> None:
+def test_slow_stream_allows_other_imports_without_overspending(tmp_path: Path) -> None:
     store = assets.AssetStore(
         tmp_path / 'cache',
         credential_scope='public',
@@ -919,8 +920,43 @@ def test_capacity_serializes_competing_imports(tmp_path: Path) -> None:
             category=assets.AssetCategory.acquired,
             source_kind=assets.SourceKind.local_file,
         )
-        release.set()
-        assert first.result().object.length == 5
+        try:
+            assert second.result(timeout=2).object.length == 5
+        finally:
+            release.set()
         with pytest.raises(assets.AssetInsufficientSpace):
-            second.result()
+            first.result(timeout=2)
     assert len(list((store.root / 'objects' / 'sha256').glob('*/*'))) == 1
+
+
+def test_capacity_shares_usage_across_stores_and_recounts_after_collection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    capacity = assets.AssetCapacity(
+        maximum_object_bytes=5, maximum_staging_bytes=5, minimum_free_space=0
+    )
+    stores = [
+        assets.AssetStore(tmp_path, credential_scope='same', capacity=capacity)
+        for _ in range(2)
+    ]
+    scans = 0
+    glob = Path.glob
+
+    def observe(path: Path, pattern: str) -> Iterator[Path]:
+        nonlocal scans
+        if path.name == 'sha256' and pattern == '*/*':
+            scans += 1
+        yield from glob(path, pattern)
+
+    monkeypatch.setattr(Path, 'glob', observe)
+    for i in range(6):
+        if i == 5:
+            assert scans == 1
+            assert len(stores[0].collect([])) == 5
+        stores[i % 2].import_bytes(
+            bytes([i]),
+            source_key=_source_key('batch'),
+            category=assets.AssetCategory.acquired,
+            source_kind=assets.SourceKind.local_file,
+        )
+    assert scans == 2

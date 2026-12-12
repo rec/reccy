@@ -21,7 +21,7 @@ from datetime import UTC, datetime, timedelta
 from enum import auto
 from pathlib import Path, PureWindowsPath
 from tempfile import NamedTemporaryFile
-from typing import BinaryIO, Protocol
+from typing import IO, BinaryIO, Protocol
 from uuid import uuid4
 
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -181,6 +181,7 @@ class AssetPin(BaseModel, frozen=True):
 
     entry_id: str = Field(pattern=r'^[0-9a-f]{32}$')
     expires_at: datetime | None = None
+    capture_id: str | None = Field(default=None, pattern=r'^[0-9a-f]{32}$')
 
     @field_validator('expires_at')
     @classmethod
@@ -359,6 +360,8 @@ class AssetCapacity(BaseModel, frozen=True):
 
 
 class RecoveryKind(StrEnum):
+    abandoned_capture_pin = auto()
+    capture_writer = auto()
     staging = auto()
     capture_recovery = auto()
     orphan_object = auto()
@@ -410,6 +413,7 @@ class AssetStore:
         expected: ObjectIdentity | None = None,
         tags: list[str] | None = None,
         pin: bool = False,
+        capture_id: str | None = None,
     ) -> AssetEntry:
         """Store verified bytes, optionally pinning before publishing the entry."""
         identity = ObjectIdentity(
@@ -431,7 +435,7 @@ class AssetStore:
         self._prepare_directories()
         with self._admission():
             with self._stage(contents) as staged:
-                self._publish(staged, entry, pin=pin)
+                self._publish(staged, entry, pin=pin, capture_id=capture_id)
         return entry
 
     def import_stream(
@@ -690,6 +694,7 @@ class AssetStore:
                 key = (entry.object.sha256, entry.object.length)
                 object_counts[key] -= 1
                 if object_counts[key] == 0:
+                    self._usage_path().unlink(missing_ok=True)
                     self.object_path(entry.object).unlink(missing_ok=True)
                 deleted.append(entry.id)
             for path in (self.root / 'state' / 'pins').glob('*.json'):
@@ -763,6 +768,8 @@ class AssetStore:
         with self._recovery_claims():
             candidates = self._recovery_candidates()
             for item in candidates:
+                if item.kind is RecoveryKind.orphan_object:
+                    self._usage_path().unlink(missing_ok=True)
                 (self.root / item.path).unlink()
             return candidates
 
@@ -782,7 +789,29 @@ class AssetStore:
 
     def _recovery_candidates(self) -> list[RecoveryItem]:
         referenced = {self.object_path(e.object) for e in self._entries()}
+        state = self.root / 'state'
+        active: set[str] = set()
+        abandoned: list[Path] = []
+        for path in (state / 'capture-writers').glob('*.lock'):
+            try:
+                with ResourceClaim(path):
+                    abandoned.append(path)
+            except ResourceClaimConflict:
+                active.add(path.stem)
+        pins: list[Path] = []
+        for path in (state / 'pins').glob('*.json'):
+            pin = self._read_model(path, AssetPin)
+            owner = pin.capture_id
+            if owner is None or owner in active:
+                continue
+            if not self._entry_path(pin.entry_id).exists() or not (
+                (self.root / 'captures' / f'{owner}.json').exists()
+                or (self.root / 'staging' / f'capture-{owner}.json').exists()
+            ):
+                pins.append(path)
         paths = (
+            (RecoveryKind.capture_writer, abandoned),
+            (RecoveryKind.abandoned_capture_pin, pins),
             (RecoveryKind.staging, (self.root / 'staging').glob('*')),
             (
                 RecoveryKind.orphan_object,
@@ -874,29 +903,49 @@ class AssetStore:
         ):
             path.mkdir(parents=True, exist_ok=True)
 
-    def _publish(self, staged: Path, entry: AssetEntry, *, pin: bool) -> None:
+    def _usage_path(self) -> Path:
+        return self.root / 'state' / 'object-bytes'
+
+    def _publish(
+        self,
+        staged: Path,
+        entry: AssetEntry,
+        *,
+        pin: bool,
+        capture_id: str | None = None,
+    ) -> None:
         with ResourceClaim(self._metadata_lock(), timeout=5):
             object_path = self.object_path(entry.object)
             object_path.parent.mkdir(parents=True, exist_ok=True)
             if object_path.exists():
                 self.verify_object(entry.object)
             else:
+                usage = self._usage_path()
+                used = 0
                 if self.capacity is not None:
-                    used = sum(
-                        path.stat().st_size
-                        for path in (self.root / 'objects' / 'sha256').glob('*/*')
-                        if path.is_file()
-                    )
+                    try:
+                        used = int(usage.read_bytes())
+                    except FileNotFoundError:
+                        used = sum(
+                            path.stat().st_size
+                            for path in (self.root / 'objects' / 'sha256').glob('*/*')
+                            if path.is_file()
+                        )
                     if used + entry.object.length > self.capacity.maximum_object_bytes:
                         raise AssetInsufficientSpace(
                             f'Object admission needs {entry.object.length} bytes; '
                             f'{self.capacity.maximum_object_bytes - used} bytes remain'
                         )
+                # Invalidate first so interrupted changes force a recount.
+                usage.unlink(missing_ok=True)
                 staged.replace(object_path)
-            if pin:
+                if self.capacity is not None:
+                    with atomic_output(usage, sync=True) as temporary:
+                        temporary.write_bytes(str(used + entry.object.length).encode())
+            if pin or capture_id is not None:
                 self._write_new_model(
                     self.root / 'state' / 'pins' / f'{entry.id}.json',
-                    AssetPin(entry_id=entry.id),
+                    AssetPin(entry_id=entry.id, capture_id=capture_id),
                 )
             self._write_new_model(self._entry_path(entry.id), entry)
 
@@ -904,13 +953,9 @@ class AssetStore:
     def _stage(self, contents: bytes) -> Generator[Path]:
         staged: Path | None = None
         try:
-            self._check_staging_growth(
-                self._staging_bytes(), len(contents), len(contents)
-            )
             with NamedTemporaryFile(dir=self.root / 'staging', delete=False) as file:
                 staged = Path(file.name)
-                file.write(contents)
-                file.flush()
+                self._write_block(file.file, contents)
                 os.fsync(file.fileno())
             yield staged
         finally:
@@ -925,7 +970,6 @@ class AssetStore:
         try:
             digest = hashlib.sha256()
             length = 0
-            existing = self._staging_bytes()
             with NamedTemporaryFile(dir=self.root / 'staging', delete=False) as file:
                 staged = Path(file.name)
                 while block := source.read(min(65536, maximum_bytes - length + 1)):
@@ -934,10 +978,8 @@ class AssetStore:
                         raise AssetCacheError(
                             f'Asset exceeds maximum_bytes={maximum_bytes}'
                         )
-                    self._check_staging_growth(existing, length, len(block))
                     digest.update(block)
-                    file.write(block)
-                file.flush()
+                    self._write_block(file.file, block)
                 os.fsync(file.fileno())
             yield staged, ObjectIdentity(sha256=digest.hexdigest(), length=length)
         finally:
@@ -953,7 +995,7 @@ class AssetStore:
     @contextmanager
     def _admission(self) -> Generator[None]:
         try:
-            with ResourceClaim(self._admission_lock(), timeout=5):
+            with ResourceClaim(self._admission_lock(), timeout=5, shared=True):
                 yield
         except OSError as error:
             if error.errno != errno.ENOSPC:
@@ -975,24 +1017,27 @@ class AssetStore:
                 total += info.st_size
         return total
 
-    def _check_staging_growth(
-        self, existing: int, staged_total: int, additional: int
-    ) -> None:
+    def _write_block(self, file: IO[bytes], block: bytes) -> None:
         if self.capacity is None:
+            file.write(block)
+            file.flush()
             return
-        required = existing + staged_total
-        if required > self.capacity.maximum_staging_bytes:
-            raise AssetInsufficientSpace(
-                f'Staging needs {required} bytes; '
-                f'limit is {self.capacity.maximum_staging_bytes}'
-            )
-        free = shutil.disk_usage(self.root).free
-        if free < additional + self.capacity.minimum_free_space:
-            raise AssetInsufficientSpace(
-                f'Admission needs {additional} bytes and '
-                f'{self.capacity.minimum_free_space} bytes free-space margin; '
-                f'{free} bytes free'
-            )
+        with ResourceClaim(self.root / 'state' / 'staging.lock', timeout=5):
+            required = self._staging_bytes() + len(block)
+            if required > self.capacity.maximum_staging_bytes:
+                raise AssetInsufficientSpace(
+                    f'Staging needs {required} bytes; '
+                    f'limit is {self.capacity.maximum_staging_bytes}'
+                )
+            free = shutil.disk_usage(self.root).free
+            if free < len(block) + self.capacity.minimum_free_space:
+                raise AssetInsufficientSpace(
+                    f'Admission needs {len(block)} bytes and '
+                    f'{self.capacity.minimum_free_space} bytes free-space margin; '
+                    f'{free} bytes free'
+                )
+            file.write(block)
+            file.flush()
 
     def _entry_path(self, entry_id: str) -> Path:
         if not re.fullmatch(r'[0-9a-f]{32}', entry_id):
