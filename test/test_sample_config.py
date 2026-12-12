@@ -14,6 +14,29 @@ if TYPE_CHECKING:
 pytest_plugins = ['reccy.pytest_plugin']
 
 
+def test_nested_sample_uses_input_alias(tmp_path: Path) -> None:
+    class Endpoint(BaseModel):
+        address: str = Field(validation_alias='host', serialization_alias='hostname')
+
+    class Config(BaseModel):
+        server: Endpoint
+
+    path = tmp_path / 'sample.toml'
+    write_sample_config(Config, path)
+    assert tomllib.loads(path.read_text()) == {'server': {'host': 'sample'}}
+
+
+def test_unloadable_sample_preserves_existing_file(tmp_path: Path) -> None:
+    class Config(BaseModel):
+        token: str = Field(exclude=True)
+
+    path = tmp_path / 'sample.toml'
+    path.write_text('previous')
+    with pytest.raises(ValidationError, match='token'):
+        write_sample_config(Config, path)
+    assert path.read_text() == 'previous'
+
+
 class Connection(BaseModel, frozen=True):
     """Connection settings."""
 

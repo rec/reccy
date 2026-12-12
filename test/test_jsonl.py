@@ -1,6 +1,13 @@
 from reccy.protocol.jsonl import Compress, Decompress
 
 
+def test_equal_numeric_values_preserve_json_types() -> None:
+    records = [{'id': 'a', 'value': v, 'nested': [{'x': v}]} for v in (1, True, 1.0)]
+    decoded = list(Decompress('id')(Compress('id')(records)))
+    assert [type(r['value']) for r in decoded] == [int, bool, float]
+    assert [type(r['nested'][0]['x']) for r in decoded] == [int, bool, float]
+
+
 def test_initial_null_is_equivalent_to_absent() -> None:
     compressed = list(Compress('type')([{'type': 'meter', 'level': None}]))
     assert compressed == [{'type': 'meter'}]

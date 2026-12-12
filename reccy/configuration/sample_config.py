@@ -3,6 +3,7 @@
 import ast
 import inspect
 import tokenize
+import tomllib
 from io import StringIO
 from pathlib import Path
 from textwrap import dedent
@@ -27,7 +28,9 @@ def write_sample_config(model: type[BaseModel], path: Path) -> None:
     """
     value = _sample_model(model, ())
     table = _model_table(value)
-    write_text_atomically(path, tomlkit.dumps(table))
+    text = tomlkit.dumps(table)
+    model.model_validate(tomllib.loads(text))
+    write_text_atomically(path, text)
 
 
 def _sample_model(
@@ -94,16 +97,18 @@ def _model_table(value: BaseModel, *, nested: bool = False) -> Table:
     model = type(value)
     table = tomlkit.table()
     comments = _source_comments(model)
-    serialized = value.model_dump(mode='json', by_alias=True)
+    serialized = value.model_dump(mode='json', by_alias=False)
     fields: list[tuple[str, Item, str]] = []
     for n, f in model.model_fields.items():
-        key = f.serialization_alias or f.alias or n
-        if key not in serialized:
+        key = f.validation_alias if isinstance(f.validation_alias, str) else n
+        if model.model_config.get('validate_by_alias') is False:
+            key = n
+        if n not in serialized:
             continue
         text = comments.get(n, '')
         if f.description and f.description not in text:
             text = '\n'.join(filter(None, (text, f.description)))
-        fields.append((key, _toml_value(getattr(value, n), serialized[key]), text))
+        fields.append((key, _toml_value(getattr(value, n), serialized[n]), text))
     # TOML places scalar parameters before nested tables. Emit their comments
     # in the same order so each description stays with its parameter.
     previous_documented = False

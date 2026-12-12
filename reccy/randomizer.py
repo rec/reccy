@@ -1,5 +1,6 @@
 """Random integer sequences with a minimum gap between repeated values."""
 
+from collections import deque
 from collections.abc import Iterator
 from random import Random
 from typing import Self
@@ -24,7 +25,8 @@ class Randomizer(pydantic.BaseModel):
 
     def iter(self, random: Random | None = None) -> Iterator[int]:
         random = random or self.random or Random()
-        recent: list[int] = []
+        history: deque[int] = deque()
+        recent: set[int] = set()
         remaining: list[int] = []
         while True:
             if self.use_all_before_repeating:
@@ -37,8 +39,10 @@ class Randomizer(pydantic.BaseModel):
             if self.use_all_before_repeating:
                 remaining.remove(value)
             if self.dont_repeat_interval:
-                recent.append(value)
-                del recent[: -self.dont_repeat_interval]
+                if len(history) == self.dont_repeat_interval:
+                    recent.remove(history.popleft())
+                history.append(value)
+                recent.add(value)
             yield value
 
     @pydantic.field_validator('dont_repeat_interval', mode='before')

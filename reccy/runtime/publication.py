@@ -2,6 +2,7 @@
 
 import logging
 import threading
+from collections import deque
 from collections.abc import Callable
 
 from ..errors import ReccyError
@@ -19,8 +20,8 @@ class LatestPublisher[T]:
 
     def __init__(self, write: Callable[[T], None], *, name: str) -> None:
         self.write = write
-        self.error: OSError | ReccyError | None = None
-        self.pending: T | None = None
+        self.error: OSError | ReccyError | ValueError | None = None
+        self.pending: deque[T] = deque(maxlen=1)
         self.closed = False
         self.condition = threading.Condition()
         self.thread = threading.Thread(target=self._run, daemon=True, name=name)
@@ -30,7 +31,7 @@ class LatestPublisher[T]:
             if not self.closed:
                 if self.thread.ident is None:
                     self.thread.start()
-                self.pending = value
+                self.pending.append(value)
                 self.condition.notify()
 
     def close(self, timeout: float = 1.0) -> bool:
@@ -42,19 +43,18 @@ class LatestPublisher[T]:
         return not self.thread.is_alive()
 
     def _run(self) -> None:
-        while True:
+        try:
+            while True:
+                with self.condition:
+                    self.condition.wait_for(lambda: self.closed or bool(self.pending))
+                    if not self.pending:
+                        return
+                    value = self.pending.popleft()
+                self.write(value)
+        except (OSError, ReccyError, ValueError) as error:
+            self.error = error
+            LOGGER.error('Snapshot publication failed: %s', error)
+        finally:
             with self.condition:
-                self.condition.wait_for(lambda: self.closed or self.pending is not None)
-                value, self.pending = self.pending, None
-                if value is None and self.closed:
-                    return
-            if value is not None:
-                try:
-                    self.write(value)
-                except (OSError, ReccyError) as error:
-                    with self.condition:
-                        self.error = error
-                        self.closed = True
-                        self.pending = None
-                    LOGGER.error('Snapshot publication failed: %s', error)
-                    return
+                self.closed = True
+                self.pending.clear()
