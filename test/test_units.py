@@ -152,6 +152,7 @@ def test_quantity_expressions_retain_exact_coordinates(
         ('50%', 'radian'),
         ('50%', 'decibel'),
         ('1 rad/s', 'hertz'),
+        ('120 bpm', 'hertz'),
         ('2**(1/2) s', 'second'),
     ],
 )
@@ -271,6 +272,7 @@ def test_deep_model_copy_preserves_nested_authored_units() -> None:
         ('1/beat', '2/beat', '2'),
         ('1/second', '3/s', '3'),
         ('beats_per_minute', '2 beat/s', '120'),
+        ('beat / second', '90 bpm', '3/2'),
         ('tick', '9007199254740993 tick', '9007199254740993'),
         ('musical_cent', '1 semitone', '100'),
     ],

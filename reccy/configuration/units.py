@@ -337,6 +337,8 @@ Bytes = Annotated[int, WrapValidator(partial(_unit_value, unit='byte'))]
 Megabytes = Annotated[int, WrapValidator(partial(_unit_value, unit='megabyte'))]
 
 UNIT_DEFINITIONS = {
+    # Pint 0.26 defines bpm as inverse minutes. Define it with musical beats below.
+    'beats_per_minute': '',
     # Reserve these aliases for configuration units before loading Pint.
     'baud': 'baud = bit / second = Bd',
     'foot_per_second': 'foot_per_second = foot / second',
