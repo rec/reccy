@@ -123,6 +123,40 @@ def test_store_deduplicates_bytes_and_verifies_before_reuse(tmp_path: Path) -> N
         )
 
 
+def test_repeated_payload_needs_no_spare_staging_space(tmp_path: Path) -> None:
+    payload = b'x' * (1024 * 1024)
+    store = assets.AssetStore(
+        tmp_path,
+        credential_scope='local',
+        capacity=assets.AssetCapacity(
+            maximum_object_bytes=len(payload),
+            maximum_staging_bytes=len(payload),
+            minimum_free_space=0,
+        ),
+    )
+    first = store.import_bytes(
+        payload,
+        source_key=_source_key('first'),
+        category=assets.AssetCategory.acquired,
+        source_kind=assets.SourceKind.callback,
+    )
+    # A concurrent stream has used the full staging allowance.
+    busy = store.root / 'staging' / 'busy'
+    busy.write_bytes(payload)
+    second = store.import_bytes(
+        payload,
+        source_key=_source_key('second'),
+        category=assets.AssetCategory.acquired,
+        source_kind=assets.SourceKind.callback,
+        pin=True,
+    )
+    assert first.id != second.id
+    assert store.collect([]) == [first.id]
+    with store.open_entry(second.id) as stream:
+        assert stream.read() == payload
+    assert busy.read_bytes() == payload
+
+
 def test_credential_scopes_isolate_entries_and_references(tmp_path: Path) -> None:
     root = tmp_path / 'cache'
     first = assets.AssetStore(root, credential_scope='alice')

@@ -65,6 +65,17 @@ def test_callback_copies_borrowed_memory_before_it_is_reused(tmp_path: Path) -> 
         session.queue_fragment(b'late', frame_count=4)
 
 
+def test_fragment_wrapping_around_queue_preserves_byte_order(tmp_path: Path) -> None:
+    store = capture_store(tmp_path)
+    session = store.start(capture_spec(maximum_queue_bytes=5, frame_limit=8))
+    assert session.queue_fragment(b'abcd', frame_count=4)
+    session.drain()
+    assert session.queue_fragment(b'efgh', frame_count=4)
+    manifest = session.finish(capture.CaptureTermination.bound)
+    with store.assets.open_entry(manifest.fragments[1].entry_id) as file:
+        assert file.read() == b'efgh'
+
+
 def test_queue_overflow_records_an_explicit_gap(tmp_path: Path) -> None:
     store = capture_store(tmp_path)
     session = store.start(

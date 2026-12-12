@@ -1,5 +1,6 @@
 """Random integer sequences with a minimum gap between repeated values."""
 
+from bisect import insort
 from collections import deque
 from collections.abc import Iterator
 from random import Random
@@ -25,24 +26,33 @@ class Randomizer(pydantic.BaseModel):
 
     def iter(self, random: Random | None = None) -> Iterator[int]:
         random = random or self.random or Random()
+        n = self.n
+        gap = self.dont_repeat_interval
+        cycles = self.use_all_before_repeating
+        if not cycles and not gap:
+            while True:
+                yield random.randrange(n)
+
         history: deque[int] = deque()
-        recent: set[int] = set()
-        remaining: list[int] = []
+        available = list(range(n))
+        drawn = 0
         while True:
-            if self.use_all_before_repeating:
-                if not remaining:
-                    remaining.extend(range(self.n))
-                candidates = [x for x in remaining if x not in recent]
-            else:
-                candidates = [x for x in range(self.n) if x not in recent]
-            value = random.choice(candidates)
-            if self.use_all_before_repeating:
-                remaining.remove(value)
-            if self.dont_repeat_interval:
-                if len(history) == self.dont_repeat_interval:
-                    recent.remove(history.popleft())
+            if cycles and drawn == n:
+                blocked = set(history)
+                available = [x for x in range(n) if x not in blocked]
+                del blocked
+                drawn = 0
+            # Keep the same ascending candidate order for seeded sequences.
+            value = available.pop(random.randrange(len(available)))
+            if gap:
+                if len(history) == gap:
+                    expired = history.popleft()
+                    # Only draws from the previous cycle can return this cycle.
+                    if not cycles or drawn < gap:
+                        insort(available, expired)
                 history.append(value)
-                recent.add(value)
+            if cycles:
+                drawn += 1
             yield value
 
     @pydantic.field_validator('dont_repeat_interval', mode='before')

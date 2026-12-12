@@ -813,14 +813,17 @@ class CaptureSession:
     def _take_queue(self) -> None:
         with self._lock:
             count = len(self._queued)
+        buffer = memoryview(self._buffer)
         for _ in range(count):
             # The producer cannot reuse this span until queued_bytes decreases.
             with self._lock:
                 item = self._queued[0]
-            first = min(item.length, len(self._buffer) - item.offset)
-            payload = bytes(self._buffer[item.offset : item.offset + first])
-            if item.length > first:
-                payload += bytes(self._buffer[: item.length - first])
+            end = item.offset + item.length
+            span = buffer[item.offset : end]
+            if end > len(buffer):
+                payload = b''.join((span, buffer[: end - len(buffer)]))
+            else:
+                payload = bytes(span)
             with self._lock:
                 self._pending.append((payload, item))
                 self._pending_bytes += len(payload)

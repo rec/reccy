@@ -15,7 +15,7 @@ import re
 import shutil
 import stat
 import sys
-from collections.abc import Generator
+from collections.abc import Collection, Generator, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum, auto
@@ -433,6 +433,11 @@ class AssetStore:
         )
         self._prepare_directories()
         with self._admission():
+            # Collection may remove the object before we take the metadata lock.
+            if self.object_path(identity).exists() and self._publish(
+                None, entry, pin=pin, capture_id=capture_id
+            ):
+                return entry
             with self._stage(contents) as staged:
                 self._publish(staged, entry, pin=pin, capture_id=capture_id)
         return entry
@@ -589,7 +594,11 @@ class AssetStore:
             entry = self.entry(entry_id)
             roots = self._root_entry_ids(current)
             access = self._access_time(entry.id)
-            newest = self._newest_matches(self._entries(), rules)
+            newest = (
+                self._newest_matches(list(self._entries()), rules)
+                if any(r.newest is not None for r in rules)
+                else {}
+            )
             fresh = (
                 self._fresh_entry_ids(current)
                 if any(rule.retain == 'while_fresh' for rule in rules)
@@ -613,7 +622,11 @@ class AssetStore:
         with ResourceClaim(self._metadata_lock(), timeout=5):
             roots = self._root_entry_ids(current)
             entries = self._entries()
-            newest = self._newest_matches(entries, rules)
+            newest = {}
+            if any(r.newest is not None for r in rules):
+                snapshot = list(entries)
+                newest = self._newest_matches(snapshot, rules)
+                entries = iter(snapshot)
             fresh = (
                 self._fresh_entry_ids(current)
                 if any(rule.retain == 'while_fresh' for rule in rules)
@@ -651,7 +664,7 @@ class AssetStore:
         with ResourceClaim(self._metadata_lock(), timeout=5):
             roots = self._root_entry_ids(current)
             entries = {e.id: e for e in self._entries()}
-            newest = self._newest_matches(list(entries.values()), rules)
+            newest = self._newest_matches(entries.values(), rules)
             fresh = (
                 self._fresh_entry_ids(current)
                 if any(rule.retain == 'while_fresh' for rule in rules)
@@ -862,8 +875,10 @@ class AssetStore:
                     entry = self.entry(entry_id)
                 else:
                     assert expected is not None
-                    matches = (e for e in self._entries() if e.object == expected)
-                    if (entry := next(matches, None)) is None:
+                    entry = next(
+                        (e for e in self._entries() if e.object == expected), None
+                    )
+                    if entry is None:
                         raise AssetCacheMiss(
                             'No retained asset object '
                             f'{expected.sha256}/{expected.length}'
@@ -907,18 +922,21 @@ class AssetStore:
 
     def _publish(
         self,
-        staged: Path,
+        staged: Path | None,
         entry: AssetEntry,
         *,
         pin: bool,
         capture_id: str | None = None,
-    ) -> None:
+    ) -> bool:
+        """Return False if publication still needs a staged copy."""
         with ResourceClaim(self._metadata_lock(), timeout=5):
             object_path = self.object_path(entry.object)
-            object_path.parent.mkdir(parents=True, exist_ok=True)
             if object_path.exists():
                 self.verify_object(entry.object)
+            elif staged is None:
+                return False
             else:
+                object_path.parent.mkdir(parents=True, exist_ok=True)
                 usage = self._usage_path()
                 used = 0
                 if self.capacity is not None:
@@ -947,6 +965,7 @@ class AssetStore:
                     AssetPin(entry_id=entry.id, capture_id=capture_id),
                 )
             self._write_new_model(self._entry_path(entry.id), entry)
+            return True
 
     @contextmanager
     def _stage(self, contents: bytes) -> Generator[Path]:
@@ -1043,25 +1062,23 @@ class AssetStore:
             raise ValueError('entry_id must be an opaque asset ID')
         return self.root / 'entries' / f'{entry_id}.json'
 
-    def _entries(self) -> list[AssetEntry]:
-        return [
-            self._read_model(path, AssetEntry)
-            for path in (self.root / 'entries').glob('*.json')
-        ]
+    def _entries(self) -> Iterator[AssetEntry]:
+        for path in (self.root / 'entries').glob('*.json'):
+            yield self._read_model(path, AssetEntry)
 
     def _root_entry_ids(self, now: datetime) -> set[str]:
-        references = [
+        references = (
             self._read_model(path, AssetReference)
             for path in (self.root / 'state' / 'references').glob('*.json')
-        ]
-        pins = [
+        )
+        pins = (
             self._read_model(path, AssetPin)
             for path in (self.root / 'state' / 'pins').glob('*.json')
-        ]
-        leases = [
+        )
+        leases = (
             self._read_model(path, AssetLease)
             for path in (self.root / 'state' / 'leases').glob('*.json')
-        ]
+        )
         return {
             *(reference.entry_id for reference in references),
             *(
@@ -1125,7 +1142,7 @@ class AssetStore:
         )
 
     def _newest_matches(
-        self, entries: list[AssetEntry], rules: list[RetentionRule]
+        self, entries: Collection[AssetEntry], rules: list[RetentionRule]
     ) -> dict[str, dict[str, int]]:
         result: dict[str, dict[str, int]] = {}
         for rule in rules:

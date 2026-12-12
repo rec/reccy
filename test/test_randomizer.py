@@ -75,10 +75,23 @@ def test_gap_one_allows_repeating_after_one_other_number() -> None:
     assert next(iterator) == first
 
 
-def test_supplied_seed_reproduces_the_sequence() -> None:
-    left = Randomizer(n=7, random=Random(42))
-    right = Randomizer(n=7, random=Random(42))
-    assert list(islice(left.iter(), 30)) == list(islice(right.iter(), 30))
+@pytest.mark.parametrize('cycles', [True, False])
+@pytest.mark.parametrize('gap', [0, 3, 6])
+def test_seeded_draws_follow_sorted_eligible_values(cycles: bool, gap: int) -> None:
+    draws = Randomizer(
+        n=7,
+        random=Random(42),
+        dont_repeat_interval=gap,
+        use_all_before_repeating=cycles,
+    ).iter()
+    rng = Random(42)
+    history: list[int] = []
+    for i in range(35):
+        excluded = max(gap, i % 7 if cycles else 0)
+        recent = history[-excluded:] if excluded else []
+        expected = rng.choice([x for x in range(7) if x not in recent])
+        assert next(draws) == expected
+        history.append(expected)
 
 
 def test_random_defaults_to_none() -> None:
